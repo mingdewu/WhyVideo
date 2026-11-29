@@ -39,15 +39,20 @@ function loadPublishPromptStore(promptPath) {
   }
 }
 
+function writeJsonAtomic(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tempPath, filePath);
+}
+
 function savePublishPromptStore(promptPath, store) {
-  fs.mkdirSync(path.dirname(promptPath), { recursive: true });
-  const tempPath = `${promptPath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tempPath, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tempPath, promptPath);
+  writeJsonAtomic(promptPath, store);
 }
 const COVER_CANDIDATES = [
   { fileName: 'publish-cover.jpg', mimeType: 'image/jpeg' },
   { fileName: 'publish-cover.png', mimeType: 'image/png' },
+  { fileName: 'publish-cover.webp', mimeType: 'image/webp' },
 ];
 const YOUTUBE_MAX_COVER_BYTES = 2 * 1024 * 1024;
 
@@ -138,6 +143,7 @@ function findExistingCover(publicDir, lang = 'zh') {
     const langCandidates = [
       { fileName: `publish-cover.${lang}.jpg`, mimeType: 'image/jpeg' },
       { fileName: `publish-cover.${lang}.png`, mimeType: 'image/png' },
+      { fileName: `publish-cover.${lang}.webp`, mimeType: 'image/webp' },
     ];
     const langHit = findCoverFromCandidates(publicDir, langCandidates);
     if (langHit) return { ...langHit, isFallback: false };
@@ -146,33 +152,111 @@ function findExistingCover(publicDir, lang = 'zh') {
   return baseHit ? { ...baseHit, isFallback: lang !== 'zh' } : null;
 }
 
+function cleanupOtherCoverFiles(publicDir, baseName, keepFileName) {
+  for (const ext of ['jpg', 'png', 'webp']) {
+    const candidate = `${baseName}.${ext}`;
+    if (candidate === keepFileName) continue;
+    const candidatePath = path.join(publicDir, candidate);
+    if (fs.existsSync(candidatePath)) {
+      try { fs.unlinkSync(candidatePath); } catch {}
+    }
+  }
+}
+
 function normalizePublishLang(lang) {
   return lang === 'en' || lang === 'ja' ? lang : 'zh';
 }
 
-function loadPublishCopy(dataDir) {
+function hasPublishCopyContent(entry) {
+  return Boolean(
+    entry &&
+    typeof entry === 'object' &&
+    (String(entry.title || '').trim() ||
+      String(entry.description || '').trim() ||
+      String(entry.tags || '').trim() ||
+      String(entry.coverKeywords || '').trim())
+  );
+}
+
+export function loadPublishCopy(dataDir) {
   const defaultCopy = { zh: {}, en: {}, ja: {} };
   if (!dataDir) return defaultCopy;
+  let result = { zh: {}, en: {}, ja: {} };
   const copyPath = path.join(dataDir, 'publish-copy.json');
-  if (!fs.existsSync(copyPath)) return defaultCopy;
+  if (fs.existsSync(copyPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(copyPath, 'utf8'));
+      result = {
+        zh: parsed?.zh && typeof parsed.zh === 'object' ? parsed.zh : {},
+        en: parsed?.en && typeof parsed.en === 'object' ? parsed.en : {},
+        ja: parsed?.ja && typeof parsed.ja === 'object' ? parsed.ja : {},
+      };
+    } catch {}
+  }
+  // 兼容旧版 publish-localizations.json：若新文件尚未记录某外语，自动回退读取旧版标题和简介
+  const legacyPath = path.join(dataDir, 'publish-localizations.json');
+  if (fs.existsSync(legacyPath)) {
+    try {
+      const legacy = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
+      const langs = legacy?.languages && typeof legacy.languages === 'object' ? legacy.languages : {};
+      for (const code of ['en', 'ja']) {
+        if (!hasPublishCopyContent(result[code]) && langs[code] && typeof langs[code] === 'object') {
+          const title = typeof langs[code].title === 'string' ? langs[code].title : '';
+          const description = typeof langs[code].description === 'string' ? langs[code].description : '';
+          if (title.trim() || description.trim()) {
+            result[code] = { title, description, tags: '', coverKeywords: '' };
+          }
+        }
+      }
+    } catch {}
+  }
+  return result;
+}
+
+export function savePublishCopy(dataDir, copy) {
+  writeJsonAtomic(path.join(dataDir, 'publish-copy.json'), copy);
+}
+
+export function loadPublishHistory(dataDir) {
+  if (!dataDir) return [];
+  const historyPath = path.join(dataDir, 'publish-history.json');
+  if (!fs.existsSync(historyPath)) return [];
   try {
-    const parsed = JSON.parse(fs.readFileSync(copyPath, 'utf8'));
-    return {
-      zh: parsed?.zh && typeof parsed.zh === 'object' ? parsed.zh : {},
-      en: parsed?.en && typeof parsed.en === 'object' ? parsed.en : {},
-      ja: parsed?.ja && typeof parsed.ja === 'object' ? parsed.ja : {},
-    };
+    const parsed = JSON.parse(fs.readFileSync(historyPath, 'utf8'));
+    return Array.isArray(parsed?.records) ? parsed.records : [];
   } catch {
-    return defaultCopy;
+    return [];
   }
 }
 
-function savePublishCopy(dataDir, copy) {
-  fs.mkdirSync(dataDir, { recursive: true });
-  const copyPath = path.join(dataDir, 'publish-copy.json');
-  const tempPath = `${copyPath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tempPath, JSON.stringify(copy, null, 2), 'utf8');
-  fs.renameSync(tempPath, copyPath);
+export function upsertPublishHistory(dataDir, entry) {
+  if (!dataDir || !entry || typeof entry !== 'object') return [];
+  const videoId = String(entry.videoId || '').trim();
+  if (!videoId) return loadPublishHistory(dataDir);
+  const records = loadPublishHistory(dataDir);
+  const now = new Date().toISOString();
+  const existingIdx = records.findIndex((item) => item && item.videoId === videoId);
+  const prev = existingIdx >= 0 ? records[existingIdx] : {};
+  const merged = {
+    videoId,
+    url: String(entry.url || prev.url || `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`),
+    publishedAt: String(prev.publishedAt || entry.publishedAt || now),
+    updatedAt: now,
+    privacyStatus: String(entry.privacyStatus || prev.privacyStatus || 'private'),
+    langs: Array.isArray(entry.langs) && entry.langs.length ? entry.langs : (Array.isArray(prev.langs) ? prev.langs : ['zh']),
+    title: String(entry.title || prev.title || ''),
+    titles: entry.titles && typeof entry.titles === 'object' ? { ...(prev.titles || {}), ...entry.titles } : (prev.titles || {}),
+    coverDone: typeof entry.coverDone === 'boolean' ? entry.coverDone : Boolean(prev.coverDone),
+    localizationsDone: typeof entry.localizationsDone === 'boolean' ? entry.localizationsDone : Boolean(prev.localizationsDone),
+    captionsDone: typeof entry.captionsDone === 'boolean' ? entry.captionsDone : Boolean(prev.captionsDone),
+    captionLanguages: Array.isArray(entry.captionLanguages) ? entry.captionLanguages : (Array.isArray(prev.captionLanguages) ? prev.captionLanguages : []),
+  };
+  const next = existingIdx >= 0
+    ? [merged, ...records.filter((_, idx) => idx !== existingIdx)]
+    : [merged, ...records];
+  const trimmed = next.slice(0, 50);
+  writeJsonAtomic(path.join(dataDir, 'publish-history.json'), { records: trimmed });
+  return trimmed;
 }
 
 export async function handlePublishRoutes(req, res, { url, pathname, paths, queryProject }) {
@@ -182,6 +266,7 @@ export async function handlePublishRoutes(req, res, { url, pathname, paths, quer
     '/api/publish/prompt',
     '/api/publish/ai-settings',
     '/api/publish/copy',
+    '/api/publish/history',
     '/api/publish/translate-copy',
     '/api/publish/translate-script',
     '/api/publish/translate-srt',
@@ -270,6 +355,16 @@ export async function handlePublishRoutes(req, res, { url, pathname, paths, quer
       };
       savePublishCopy(paths.dataDir, copy);
       return respond(200, { ok: true, lang, copy });
+    }
+    if (pathname === '/api/publish/history' && req.method === 'GET') {
+      return respond(200, { ok: true, records: loadPublishHistory(paths.dataDir) });
+    }
+    if (pathname === '/api/publish/history' && req.method === 'POST') {
+      const body = await readBody(req);
+      const videoId = String(body?.videoId || '').trim();
+      if (!videoId) return respond(400, { error: '缺少有效的视频 ID。' });
+      const records = upsertPublishHistory(paths.dataDir, body);
+      return respond(200, { ok: true, records });
     }
     if (pathname === '/api/publish/translate-copy' && req.method === 'POST') {
       const body = await readBody(req);
@@ -371,8 +466,12 @@ export async function handlePublishRoutes(req, res, { url, pathname, paths, quer
       const key = dubJobKey(projectId, lang);
       const text = typeof body.text === 'string' ? body.text.trim() : '';
       const autoTranslate = !text || Boolean(body.autoTranslate);
-      const engine = body.engine === 'elevenlabs' ? 'elevenlabs' : (body.engine === 'voicebox' || !body.engine ? 'voicebox' : '');
-      if (!engine) return respond(400, { error: '不支持的配音引擎，请选择 voicebox 或 elevenlabs。' });
+      const engine = body.engine === 'elevenlabs'
+        ? 'elevenlabs'
+        : body.engine === 'bailian'
+          ? 'bailian'
+          : (body.engine === 'voicebox' || !body.engine ? 'voicebox' : '');
+      if (!engine) return respond(400, { error: '不支持的配音引擎，请选择 voicebox、elevenlabs 或 bailian。' });
       const existing = englishDubJobs.get(key);
       if (existing && ['preparing', 'translating', 'generating', 'transcribing'].includes(existing.status)) {
         return respond(409, { error: `当前工程已有正在执行的${langLabel}配音任务，请等待完成或先取消。` });
@@ -403,7 +502,8 @@ export async function handlePublishRoutes(req, res, { url, pathname, paths, quer
         engine,
         profileId: typeof body.profileId === 'string' ? body.profileId.trim() : '',
         voiceId: typeof body.voiceId === 'string' ? body.voiceId.trim() : '',
-        modelId: typeof body.modelId === 'string' ? body.modelId.trim() : 'eleven_v4',
+        modelId: typeof body.modelId === 'string' && body.modelId.trim() ? body.modelId.trim() : (engine === 'elevenlabs' ? 'eleven_v4' : ''),
+        wsUrl: typeof body.wsUrl === 'string' ? body.wsUrl.trim() : '',
         apiKey: typeof body.apiKey === 'string' ? body.apiKey.trim() : '',
         paths,
       });
@@ -455,6 +555,37 @@ export async function handlePublishRoutes(req, res, { url, pathname, paths, quer
         fileName: existing.fileName,
         mimeType: existing.mimeType,
         isFallback: Boolean(existing.isFallback),
+      });
+    }
+    if (pathname === '/api/publish/cover' && req.method === 'POST') {
+      const body = await readBody(req);
+      const lang = normalizePublishLang(body?.lang || url?.searchParams?.get('lang'));
+      const dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl.trim() : '';
+      const match = dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
+      if (!match) {
+        return respond(400, { error: '请上传有效的 JPG、PNG 或 WebP 封面图片。' });
+      }
+      const mimeType = match[1].toLowerCase();
+      const buf = Buffer.from(match[2], 'base64');
+      if (!buf.length || buf.length > 10 * 1024 * 1024) {
+        return respond(400, { error: '封面图片大小需在 10MB 以内。' });
+      }
+      const ext = mimeType === 'image/png' ? 'png' : (mimeType === 'image/webp' ? 'webp' : 'jpg');
+      const baseName = lang === 'zh' ? 'publish-cover' : `publish-cover.${lang}`;
+      const finalName = `${baseName}.${ext}`;
+      fs.mkdirSync(paths.publicDir, { recursive: true });
+      const finalPath = path.join(paths.publicDir, finalName);
+      const tempPath = `${finalPath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tempPath, buf);
+      fs.renameSync(tempPath, finalPath);
+      cleanupOtherCoverFiles(paths.publicDir, baseName, finalName);
+      return respond(200, {
+        ok: true,
+        lang,
+        coverUrl: '/public/' + encodeURIComponent(projectId) + '/' + finalName + '?t=' + Date.now(),
+        fileName: finalName,
+        mimeType,
+        isFallback: false,
       });
     }
     if (pathname === '/api/publish/generate-cover' && req.method === 'POST') {
@@ -511,9 +642,7 @@ export async function handlePublishRoutes(req, res, { url, pathname, paths, quer
             throw new Error(`封面格式转换失败: ${(ff.stderr || ff.error?.message || '未知错误').slice(-200)}`);
           }
         }
-        const altName = finalName === `${baseName}.png` ? `${baseName}.jpg` : `${baseName}.png`;
-        const altPath = path.join(paths.publicDir, altName);
-        if (fs.existsSync(altPath)) fs.unlinkSync(altPath);
+        cleanupOtherCoverFiles(paths.publicDir, baseName, finalName);
       } finally {
         if (fs.existsSync(tmpPath)) {
           try { fs.unlinkSync(tmpPath); } catch {}

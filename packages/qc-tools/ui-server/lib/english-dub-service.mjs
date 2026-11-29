@@ -6,6 +6,12 @@ import { rootDir, getPaths } from './config.mjs';
 import { callOpenRouterText, extractJsonFromText } from './llm-gateway.mjs';
 import { synthesizeWithVoicebox } from '../../synthesize-voicebox.mjs';
 import { buildElevenlabsTtsPayload } from '../../synthesize-elevenlabs.mjs';
+import {
+  BAILIAN_WS_MODEL,
+  BAILIAN_WS_URL,
+  BAILIAN_WS_VOICE,
+  synthesizeWithBailianWs,
+} from '../../synthesize-bailian.mjs';
 import { probeDurationMs } from '../../narration-timing.mjs';
 import { parseSrt, renderSrt } from './publish-localization.mjs';
 
@@ -611,6 +617,7 @@ export async function runEnglishDubJob(job, {
   profileId = '',
   voiceId = '',
   modelId = 'eleven_v4',
+  wsUrl = '',
   apiKey = '',
   paths: customPaths = null,
 } = {}) {
@@ -704,6 +711,34 @@ export async function runEnglishDubJob(job, {
         }
         const segName = `seg_${String(i + 1).padStart(3, '0')}.mp3`;
         fs.writeFileSync(path.join(tmpDir, segName), Buffer.from(await response.arrayBuffer()));
+        segNames.push(segName);
+      }
+    } else if (engine === 'bailian') {
+      const effectiveKey = String(apiKey || '').trim() || process.env.DASHSCOPE_FOREIGN_DUB_API_KEY || process.env.DASHSCOPE_API_KEY;
+      if (!effectiveKey) {
+        throw new Error('未配置阿里云百炼 API Key，无法使用阿里云百炼合成。');
+      }
+      const effectiveWsUrl = String(wsUrl || '').trim() || BAILIAN_WS_URL;
+      const effectiveModel = String(modelId || '').trim() || BAILIAN_WS_MODEL;
+      const effectiveVoice = String(voiceId || '').trim() || BAILIAN_WS_VOICE;
+      const chunks = splitEnglishTextForTts(cleanText, safeLang === 'ja' ? 500 : 900);
+      if (!chunks.length) throw new Error(`${langLabel}旁白稿拆分结果为空`);
+      for (let i = 0; i < chunks.length; i++) {
+        if (controller.signal.aborted) throw new Error(`已手动取消${langLabel}配音任务`);
+        job.status = 'generating';
+        job.progressText = `阿里云百炼正在生成${langLabel}音频（第 ${i + 1}/${chunks.length} 段）…`;
+        const segName = `seg_${String(i + 1).padStart(3, '0')}.mp3`;
+        await synthesizeWithBailianWs({
+          text: chunks[i],
+          outputPath: path.join(tmpDir, segName),
+          apiKey: effectiveKey,
+          wsUrl: effectiveWsUrl,
+          modelId: effectiveModel,
+          voiceId: effectiveVoice,
+          format: 'mp3',
+          sampleRate: 22050,
+          signal: controller.signal,
+        });
         segNames.push(segName);
       }
     } else {

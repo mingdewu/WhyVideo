@@ -185,21 +185,45 @@
       .scene-save-bar button { width: 100%; }
       .scene-asset-actions { flex-wrap: wrap; gap: 0.5rem; }
 
-      .studio-modal.fixed { padding: 0.75rem; }
+      .studio-modal.fixed { padding: 0.75rem; overscroll-behavior: contain; }
       .studio-modal > .card {
         max-height: calc(100dvh - 1.5rem);
         min-width: 0;
-        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
         overscroll-behavior: contain;
         padding: 0.875rem;
       }
       .studio-modal .studio-modal-content {
-        flex: none;
-        overflow: visible;
+        flex: 1 1 0%;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
       }
       .studio-modal button:is(.w-8, .w-9) { min-width: 44px; flex-shrink: 0; }
       #writerPromptStageTabs { flex-wrap: wrap; }
       #toast { inset-inline: 0.75rem; bottom: 0.75rem; }
+    }
+
+    /* Modal dialogs: prevent swipe gestures from sliding the window or hiding the close button */
+    .studio-modal {
+      overscroll-behavior: contain;
+      touch-action: pan-x pan-y;
+    }
+    .studio-modal > div,
+    .studio-modal > .card {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    .studio-modal > div > :first-child,
+    .studio-modal > .card > :first-child {
+      flex-shrink: 0;
+      position: sticky;
+      top: 0;
+      z-index: 10;
     }
 
     @media (min-width: 1024px) {
@@ -220,6 +244,57 @@
       body.producer-compact-mode #producerTableCard { flex: 1 1 0%; min-height: 0; display: flex; flex-direction: column; }
       body.producer-compact-mode #producerSceneList { flex: 1 1 0%; min-height: 0; max-height: none; overflow-y: auto; overflow-x: auto; }
       body.producer-compact-mode .scene-save-bar { flex-shrink: 0; }
+    }
+
+    /* 桌面端发布台（宽度 >= 1024px）：无论全屏还是非全屏窗口，永远保持桌面三栏并排布局；
+       高度充足时自动撑满 100vh 免滚动，窗口拉矮/非全屏时自动出现右侧平滑纵向滚动条，绝不退化成手机单列，也绝不截断底部按钮 */
+    @media (min-width: 1024px) {
+      body.publish-compact-mode {
+        min-height: 100vh;
+        height: auto;
+        overflow-x: hidden;
+        overflow-y: auto;
+        padding: 0.625rem 1.25rem;
+        display: flex;
+        flex-direction: column;
+      }
+      body.publish-compact-mode #appRootShell {
+        flex: 1 1 auto;
+        min-height: 0;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+      }
+      body.publish-compact-mode #appRootShell > * { margin-top: 0 !important; }
+      body.publish-compact-mode #appHeader { padding-bottom: 0.5rem; gap: 0.5rem; flex-shrink: 0; }
+      body.publish-compact-mode #viewPublishContainer:not(.hidden) {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        padding: 0;
+      }
+      body.publish-compact-mode #viewPublishContainer > * { margin-top: 0 !important; }
+      body.publish-compact-mode #publishMainGrid {
+        flex: 1 1 auto;
+      }
+    }
+
+    /* 手机与窄屏移动端（仅宽度 < 1024px）：独立流式单列上下滑动布局，预留底部安全手势区 */
+    @media (max-width: 1023px) {
+      body.publish-compact-mode {
+        min-height: 100dvh;
+        height: auto;
+        overflow-x: hidden;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        padding: 0.75rem 0.75rem calc(2.5rem + env(safe-area-inset-bottom, 0px)) 0.75rem;
+      }
+      body.publish-compact-mode #viewPublishContainer:not(.hidden) {
+        padding-bottom: 1.5rem;
+      }
     }
 
     @keyframes voicePulseRing {

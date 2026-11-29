@@ -38,3 +38,37 @@ test('server-only credentials remain usable without filling the password field',
   assert.equal(current.elements.bailianKeyInput.value,'');
   assert.match(current.elements.bailianConfigStatus.textContent,/无需重复输入/);
 });
+
+test('bailian voice alias mapping resolves smart defaults and persists custom renames', () => {
+  const storage = new Map();
+  const current = page(storage);
+  const voiceId = 'qwen-audio-3.1-tts-flash-bailian-840695ef93304c9db72783b9a4776e36';
+  assert.equal(current.context.getSharedBailianVoiceAlias(voiceId), '我的中文音色');
+
+  current.context.setSharedBailianVoiceAlias(voiceId, '纪录片男声');
+  assert.equal(current.context.getSharedBailianVoiceAlias(voiceId), '纪录片男声');
+
+  const formatted = current.run(`formatAudioBailianVoiceLabel({ voiceId: "${voiceId}", targetModel: "qwen-audio-3.1-tts-flash" })`);
+  assert.match(formatted, /⭐ 纪录片男声/);
+  assert.match(formatted, /3.1-flash/);
+});
+
+test('publish panel eliminates foreign dub synthesis buttons and acts as an asset inspector', () => {
+  const htmlPath = new URL('../packages/qc-tools/ui-server/public/partials/publish-panel.html', import.meta.url);
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  assert.equal(html.includes('生成英语配音 →'), false);
+  assert.equal(html.includes('生成日语配音 →'), false);
+  assert.equal(html.includes('前往分镜台生成/更新 →'), false);
+  assert.ok(html.includes('语言资产检阅'));
+  assert.ok(html.includes('id="publishMainGrid"'));
+  assert.ok(html.includes('lg:grid-cols-12'));
+  assert.ok(html.includes('id="publishCaptions"'));
+  assert.ok(html.includes('id="publishForeignDubBox"'));
+  assert.equal(html.includes('Bilibili (开发中)'), false);
+
+  const cssPath = new URL('../packages/qc-tools/ui-server/public/styles.css', import.meta.url);
+  const css = fs.readFileSync(cssPath, 'utf8');
+  assert.equal(css.includes('max-height: 849px'), false);
+  assert.match(css, /@media\s*\(min-width:\s*1024px\)[\s\S]*?body\.publish-compact-mode\s*\{[\s\S]*?min-height:\s*100vh;[\s\S]*?overflow-y:\s*auto;/);
+  assert.match(css, /@media\s*\(max-width:\s*1023px\)[\s\S]*?body\.publish-compact-mode/);
+});

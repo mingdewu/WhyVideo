@@ -1,5 +1,15 @@
 import fs from 'fs';
-import { BAILIAN_MODEL, BAILIAN_VOICE, bailianBaseUrl, validateBailianVoice } from '../../synthesize-bailian.mjs';
+import {
+  BAILIAN_BUILTIN_VOICES,
+  BAILIAN_MODEL,
+  BAILIAN_VOICE,
+  BAILIAN_WS_MODEL,
+  BAILIAN_WS_URL,
+  BAILIAN_WS_VOICE,
+  bailianBaseUrl,
+  listBailianVoices,
+  validateBailianVoice,
+} from '../../synthesize-bailian.mjs';
 import { readSharedServices, saveSharedServices } from '../lib/shared-services.mjs';
 import path from 'path';
 import { randomUUID } from 'node:crypto';
@@ -203,6 +213,40 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
     return respond(200, {apiKeyConfigured:Boolean(config.bailianApiKey), workspaceId:config.bailianWorkspaceId || '', canManage, modelId:BAILIAN_MODEL, voiceId:BAILIAN_VOICE});
   }
 
+  if (pathname === '/api/bailian/voices' && req.method === 'GET') {
+    const respond = (code, data) => {
+      res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(data));
+    };
+    const config = readSharedServices();
+    const apiKey = config.bailianForeignDubApiKey || config.bailianApiKey || process.env.DASHSCOPE_FOREIGN_DUB_API_KEY || process.env.DASHSCOPE_API_KEY || '';
+    const wsUrl = config.bailianForeignDubWsUrl || BAILIAN_WS_URL;
+    if (!apiKey) {
+      return respond(400, { ok: false, error: '尚未配置阿里云百炼 API Key' });
+    }
+    try {
+      const customVoices = await listBailianVoices({
+        apiKey,
+        wsUrl,
+        workspaceId: config.bailianWorkspaceId || '',
+      });
+      const models = Array.from(new Set([
+        'qwen-audio-3.1-tts-flash',
+        'qwen-audio-3.0-tts-plus',
+        ...customVoices.map((v) => v.targetModel).filter(Boolean),
+      ]));
+      return respond(200, {
+        ok: true,
+        models,
+        voices: [...customVoices, ...BAILIAN_BUILTIN_VOICES],
+        defaultModel: config.bailianForeignDubModel || BAILIAN_WS_MODEL,
+        defaultVoice: config.bailianForeignDubVoice || BAILIAN_WS_VOICE,
+      });
+    } catch (err) {
+      return respond(502, { ok: false, error: err.message || '获取百炼音色列表失败' });
+    }
+  }
+
   if (req.method === 'GET' && pathname === '/api/voicebox/profiles') {
     const profiles = await getVoiceboxProfiles();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -320,9 +364,10 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
     if (provider === 'bailian') {
       const respond = (code, data) => { res.writeHead(code, {'Content-Type':'application/json; charset=utf-8'}); return res.end(JSON.stringify(data)); };
       const config = readSharedServices();
-      const key = String(apiKey || config.bailianApiKey || '').trim();
+      const key = String(apiKey || config.bailianApiKey || config.bailianForeignDubApiKey || '').trim();
       const selectedModel = body.modelId || BAILIAN_MODEL, selectedVoice = body.voiceId || BAILIAN_VOICE;
       const workspaceId = body.workspaceId || config.bailianWorkspaceId || '';
+      const wsUrl = config.bailianForeignDubWsUrl || '';
       try { validateBailianVoice(selectedModel, selectedVoice); bailianBaseUrl(workspaceId); }
       catch (err) { return respond(400, {ok:false, error:err.message}); }
       if (!key) return respond(400, {ok:false, error:'请先在配音引擎配置中保存百炼 API Key，或配置 DASHSCOPE_API_KEY'});
@@ -334,7 +379,7 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
       if (!fullText.trim()) return respond(400, {ok:false, error:'请输入配音文本'});
       const job = {projectId, provider, fullScript, useAsNarration, status:'queued', progressText:'正在准备百炼配音…', startedAt:new Date().toISOString()};
       voiceJobs.set(projectId, job);
-      void runBailianJob(job, {fullText, apiKey:key, workspaceId, modelId:selectedModel, voiceId:selectedVoice});
+      void runBailianJob(job, {fullText, apiKey:key, workspaceId, wsUrl, modelId:selectedModel, voiceId:selectedVoice});
       return respond(202, {ok:true, job});
     }
 

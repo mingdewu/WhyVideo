@@ -43,6 +43,191 @@
       } catch (err) { document.getElementById('bailianConfigStatus').textContent = err.message; }
     }
 
+    const KNOWN_BAILIAN_DEFAULT_ALIASES = {
+      'qwen-audio-3.1-tts-flash-bailian-840695ef93304c9db72783b9a4776e36': '我的中文音色',
+      'qwen-audio-3.0-tts-plus-bailian-c0b737d2919445ecaa8b37dc41e08484': '多语解说 (3.0-plus)',
+      'qwen-audio-3.1-tts-flash-bailian-fd636f140e51491baf2ea850a7b8bb7c': '日常解说 (3.1-flash)',
+    };
+
+    function getSharedBailianVoiceAlias(voiceId) {
+      if (!voiceId) return '';
+      try {
+        const raw = localStorage.getItem('whyvideo_bailian_voice_aliases') || '{}';
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed[voiceId] === 'string' && parsed[voiceId].trim()) {
+          return parsed[voiceId].trim();
+        }
+      } catch {}
+      return KNOWN_BAILIAN_DEFAULT_ALIASES[voiceId] || '';
+    }
+
+    function setSharedBailianVoiceAlias(voiceId, alias) {
+      if (!voiceId) return;
+      try {
+        const raw = localStorage.getItem('whyvideo_bailian_voice_aliases') || '{}';
+        const parsed = JSON.parse(raw) || {};
+        const trimmed = String(alias || '').trim();
+        if (trimmed) {
+          parsed[voiceId] = trimmed;
+        } else {
+          delete parsed[voiceId];
+        }
+        localStorage.setItem('whyvideo_bailian_voice_aliases', JSON.stringify(parsed));
+      } catch {}
+    }
+
+    window.getSharedBailianVoiceAlias = getSharedBailianVoiceAlias;
+    window.setSharedBailianVoiceAlias = setSharedBailianVoiceAlias;
+
+    function renameCurrentBailianVoice() {
+      const voiceEl = document.getElementById('bailianVoiceSelect');
+      const voiceId = voiceEl?.value;
+      if (!voiceId) {
+        if (typeof showToast === 'function') showToast('请先选择一个音色');
+        return;
+      }
+      const cur = getSharedBailianVoiceAlias(voiceId);
+      const input = typeof window.prompt === 'function' ? window.prompt('为该百炼音色设置自定义中文显示名称（例如：解说男声、英语女声）：', cur) : null;
+      if (input !== null) {
+        setSharedBailianVoiceAlias(voiceId, input);
+        if (window._bailianVoiceCatalog) {
+          populateAudioBailianCatalog(window._bailianVoiceCatalog);
+        }
+        if (typeof applyBailianCatalogForLang === 'function') {
+          try { applyBailianCatalogForLang(); } catch {}
+        }
+        if (typeof showToast === 'function') showToast('✅ 音色别名已更新为：' + (input.trim() || '默认'));
+      }
+    }
+    window.renameCurrentBailianVoice = renameCurrentBailianVoice;
+
+    function formatAudioBailianVoiceLabel(v) {
+      if (!v || !v.voiceId) return '';
+      if (v.builtin) return v.label || v.voiceId;
+      const alias = getSharedBailianVoiceAlias(v.voiceId);
+      const modelTag = (v.targetModel || '').replace(/^qwen-audio-/, '').replace(/-tts-/, '-') || 'custom';
+      const shortId = v.voiceId.length > 8 ? v.voiceId.slice(-6) : v.voiceId;
+      if (alias) {
+        return `[${modelTag}] ⭐ ${alias} (${shortId})`;
+      }
+      const timePart = v.createdAt ? ' (' + v.createdAt.slice(5, 16) + ')' : '';
+      return `[${modelTag}] 复刻音色 · ...${v.voiceId.slice(-8)}${timePart}`;
+    }
+
+    function populateAudioBailianCatalog(catalog) {
+      const modelEl = document.getElementById('bailianModelSelect');
+      const voiceEl = document.getElementById('bailianVoiceSelect');
+      if (!modelEl || !voiceEl || typeof document.createElement !== 'function') return;
+
+      const models = Array.isArray(catalog?.models) && catalog.models.length
+        ? catalog.models
+        : ['qwen-audio-3.1-tts-flash', 'qwen-audio-3.0-tts-plus'];
+      const voices = Array.isArray(catalog?.voices) ? catalog.voices : [];
+
+      modelEl.innerHTML = '';
+      for (const m of models) {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = m;
+        modelEl.appendChild(opt);
+      }
+
+      voiceEl.innerHTML = '';
+      if (!voices.length) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = '暂无可用音色';
+        voiceEl.appendChild(opt);
+        return;
+      }
+      for (const v of voices) {
+        const opt = document.createElement('option');
+        opt.value = v.voiceId;
+        opt.textContent = formatAudioBailianVoiceLabel(v);
+        voiceEl.appendChild(opt);
+      }
+
+      const savedVoice = localStorage.getItem('whyvideo_bailian_voice_id') || '';
+      const savedModel = localStorage.getItem('whyvideo_bailian_model_id') || '';
+      if (savedVoice && voices.some((v) => v.voiceId === savedVoice)) {
+        voiceEl.value = savedVoice;
+      } else {
+        const firstCustom = voices.find((v) => !v.builtin);
+        voiceEl.value = (firstCustom || voices[0]).voiceId;
+      }
+
+      const picked = voices.find((v) => v.voiceId === voiceEl.value);
+      if (picked?.targetModel && models.includes(picked.targetModel)) {
+        modelEl.value = picked.targetModel;
+      } else if (savedModel && models.includes(savedModel)) {
+        modelEl.value = savedModel;
+      }
+    }
+
+    function onBailianVoiceSelectChange() {
+      const voiceEl = document.getElementById('bailianVoiceSelect');
+      const modelEl = document.getElementById('bailianModelSelect');
+      if (!voiceEl?.value) return;
+      localStorage.setItem('whyvideo_bailian_voice_id', voiceEl.value);
+      const voices = Array.isArray(window._bailianVoiceCatalog?.voices) ? window._bailianVoiceCatalog.voices : [];
+      const picked = voices.find((v) => v.voiceId === voiceEl.value);
+      if (picked?.targetModel && modelEl) {
+        modelEl.value = picked.targetModel;
+        localStorage.setItem('whyvideo_bailian_model_id', picked.targetModel);
+      }
+    }
+
+    function onBailianModelSelectChange() {
+      const modelEl = document.getElementById('bailianModelSelect');
+      const voiceEl = document.getElementById('bailianVoiceSelect');
+      if (!modelEl?.value) return;
+      localStorage.setItem('whyvideo_bailian_model_id', modelEl.value);
+      const voices = Array.isArray(window._bailianVoiceCatalog?.voices) ? window._bailianVoiceCatalog.voices : [];
+      if (!voices.length || !voiceEl) return;
+      const currentVoice = voices.find((v) => v.voiceId === voiceEl.value);
+      if (!currentVoice || (currentVoice.targetModel && currentVoice.targetModel !== modelEl.value)) {
+        const matched = voices.find((v) => !v.targetModel || v.targetModel === modelEl.value);
+        if (matched) {
+          voiceEl.value = matched.voiceId;
+          localStorage.setItem('whyvideo_bailian_voice_id', matched.voiceId);
+        }
+      }
+    }
+
+    async function loadBailianVoices(forceToast = false) {
+      if (!forceToast && window._bailianVoiceCatalog) {
+        populateAudioBailianCatalog(window._bailianVoiceCatalog);
+        return;
+      }
+      const btn = document.getElementById('btnFetchBailianVoices');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '刷新中…';
+      }
+      try {
+        const response = await fetch('/api/bailian/voices');
+        const data = await response.json();
+        if (!response.ok || !data?.ok) throw new Error(data?.error || '获取百炼音色失败');
+        window._bailianVoiceCatalog = data;
+        populateAudioBailianCatalog(data);
+        if (forceToast) {
+          const customCount = (Array.isArray(data.voices) ? data.voices : []).filter((v) => !v.builtin).length;
+          document.getElementById('bailianConfigStatus').textContent = `已加载 ${customCount} 个百炼复刻音色（全部模型）。`;
+          if (typeof showToast === 'function') showToast(`✅ 已拉取 ${customCount} 个百炼复刻音色`);
+        }
+      } catch (err) {
+        if (forceToast) {
+          document.getElementById('bailianConfigStatus').textContent = '获取百炼音色失败：' + err.message;
+          if (typeof showToast === 'function') showToast('❌ ' + err.message);
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '🔄 刷新音色';
+        }
+      }
+    }
+
     function restoreElevenlabsParams() {
       const modelEl = document.getElementById('elevenlabsModelSelect');
       const langEl = document.getElementById('elevenlabsLanguageSelect');
@@ -372,6 +557,7 @@
         updateAudioProviderUI();
         loadVoiceboxProfiles();
         updateVoiceboxStatus();
+        void loadBailianVoices(false);
       }
     }
 
@@ -383,7 +569,10 @@
         for (const cls of ['border-line', 'bg-surface', 'text-ink-muted']) label?.classList.toggle(cls, provider !== name);
       }
       document.getElementById('bailianFields').classList.toggle('hidden', provider !== 'bailian');
-      if (provider === 'bailian') loadBailianConfig();
+      if (provider === 'bailian') {
+        loadBailianConfig();
+        void loadBailianVoices(false);
+      }
       document.getElementById('elevenlabsFields').classList.toggle('hidden', provider !== 'elevenlabs');
       document.getElementById('voiceboxFields').classList.toggle('hidden', provider !== 'voicebox');
       document.getElementById('voiceboxJobStatus').classList.remove('hidden');
@@ -572,9 +761,15 @@
     function collectVoiceParamsFromModal() {
       const provider = document.querySelector('input[name="audioProvider"]:checked')?.value || localStorage.getItem('whyvideo_audio_provider') || 'voicebox';
       if (provider === 'bailian') {
+        const modal = document.getElementById('audioModal');
+        const modalOpen = modal && !modal.classList?.contains?.('hidden');
+        const domVoice = document.getElementById('bailianVoiceSelect')?.value || '';
+        const domModel = document.getElementById('bailianModelSelect')?.value || '';
+        const voiceId = modalOpen ? (domVoice || localStorage.getItem('whyvideo_bailian_voice_id') || '') : (localStorage.getItem('whyvideo_bailian_voice_id') || domVoice);
+        const modelId = modalOpen ? (domModel || localStorage.getItem('whyvideo_bailian_model_id') || '') : (localStorage.getItem('whyvideo_bailian_model_id') || domModel);
         return {projectId: activeProjectId, provider, apiKey: document.getElementById('bailianKeyInput')?.value.trim() || localStorage.getItem('whyvideo_bailian_api_key') || '',
           workspaceId: document.getElementById('bailianWorkspaceInput')?.value.trim() ?? localStorage.getItem('whyvideo_bailian_workspace_id') ?? '',
-          voiceId: document.getElementById('bailianVoiceSelect').value, modelId: document.getElementById('bailianModelSelect').value,
+          voiceId, modelId,
           text: document.getElementById('sampleAudioText')?.value || '', useAsNarration: false};
       }
       const apiKey = (document.getElementById('elevenlabsKeyInput')?.value || '').trim() || localStorage.getItem('whyvideo_elevenlabs_api_key') || '';
@@ -619,7 +814,11 @@
       const provider = document.querySelector('input[name="audioProvider"]:checked')?.value || 'voicebox';
       const payload = collectVoiceParamsFromModal();
       if (!payload) return;
-      if (provider === 'bailian') onBailianInputChange();
+      if (provider === 'bailian') {
+        onBailianInputChange();
+        if (payload.voiceId) localStorage.setItem('whyvideo_bailian_voice_id', payload.voiceId);
+        if (payload.modelId) localStorage.setItem('whyvideo_bailian_model_id', payload.modelId);
+      }
       if (provider === 'bailian' && window._bailianCanManage !== false) {
         try {
           const response = await fetch('/api/bailian/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({apiKey:payload.apiKey, workspaceId:payload.workspaceId})});

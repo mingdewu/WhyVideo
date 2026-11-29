@@ -1,156 +1,176 @@
-  <!-- 配音配置抽屉/弹窗 -->
-  <div id="audioModal" onclick="if(event.target===this) toggleAudioModal()" class="studio-modal fixed inset-0 bg-backdrop backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-    <div class="card w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 rounded-2xl border border-danger-line shadow-2xl space-y-4">
-      <div class="flex items-center justify-between pb-3 border-b border-line">
+  <!-- 配音配置抽屉/弹窗（横屏双栏免滑动 · 固定头部退出叉与底部保存栏） -->
+  <div id="audioModal" class="studio-modal fixed inset-0 bg-backdrop backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden" role="dialog" aria-modal="true" aria-label="AI 配音引擎控制中心">
+    <div class="card w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden p-5 rounded-2xl border border-danger-line shadow-2xl">
+      <div class="shrink-0 flex items-center justify-between pb-3 border-b border-line">
         <h3 class="text-lg font-bold text-ink flex items-center gap-2">
           🎙️ AI 配音引擎控制中心
         </h3>
-        <button type="button" onclick="toggleAudioModal()" class="w-9 h-9 rounded-xl flex items-center justify-center text-ink-muted hover:text-ink hover:bg-muted transition duration-150 text-xl font-bold cursor-pointer shrink-0 border border-transparent hover:border-line-strong" title="关闭退出 (Esc)">✕</button>
+        <button type="button" onclick="toggleAudioModal()" class="w-9 h-9 rounded-xl flex items-center justify-center text-ink-secondary hover:text-ink bg-subtle hover:bg-danger-soft hover:border-danger-line border border-line transition duration-150 text-xl font-bold cursor-pointer shrink-0" title="关闭退出 (Esc)">✕</button>
       </div>
 
-      <div class="space-y-3">
-        <div>
-          <label class="block text-xs font-semibold text-ink-secondary mb-1">选择配音提供商：</label>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label id="labelAudioProviderElevenlabs" class="flex items-center gap-2 p-2.5 rounded-xl border border-line bg-surface cursor-pointer text-xs font-bold text-ink-muted transition">
-              <input type="radio" name="audioProvider" value="elevenlabs" onchange="updateAudioProviderUI()" />
-              <span>ElevenLabs 云端配音</span>
-            </label>
-            <label id="labelAudioProviderVoicebox" class="flex items-center gap-2 p-2.5 rounded-xl border border-danger-line bg-danger-soft cursor-pointer text-xs font-bold text-danger transition">
-              <input type="radio" name="audioProvider" value="voicebox" checked onchange="updateAudioProviderUI()" />
-              <span>Voicebox 本地模型</span>
-            </label>
-            <label id="labelAudioProviderBailian" class="flex items-center gap-2 p-2.5 rounded-xl border border-line bg-surface cursor-pointer text-xs font-bold text-ink-muted transition">
-              <input type="radio" name="audioProvider" value="bailian" onchange="updateAudioProviderUI()" />
-              <span>阿里云百炼</span>
-            </label>
-          </div>
-        </div>
-
-        <div id="bailianFields" class="hidden space-y-3">
-          <div class="text-xs text-ink-secondary">华北2（北京） · 千问云端配音</div>
-          <label class="block text-xs font-semibold text-ink-secondary">百炼 API Key
-            <input type="password" id="bailianKeyInput" oninput="onBailianInputChange()" autocomplete="off" placeholder="输入北京地域的 API Key，自动记住在当前浏览器" class="mt-1 w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink" />
-          </label>
-          <div id="bailianConfigStatus" class="text-xs text-ink-muted" role="status"></div>
-          <label class="block text-xs font-semibold text-ink-secondary">业务空间 ID（可选）
-            <input id="bailianWorkspaceInput" oninput="onBailianInputChange()" placeholder="留空使用北京默认接入地址" class="mt-1 w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink" />
-          </label>
-          <label class="block text-xs font-semibold text-ink-secondary">语音模型
-            <select id="bailianModelSelect" class="mt-1 w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink"><option value="qwen-audio-3.1-tts-flash">Qwen Audio 3.1 TTS Flash</option></select>
-          </label>
-          <label class="block text-xs font-semibold text-ink-secondary">自定义音色
-            <select id="bailianVoiceSelect" class="mt-1 w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink"><option value="qwen-audio-3.1-tts-flash-bailian-840695ef93304c9db72783b9a4776e36">我的中文音色 · Voicebox_我的中文_他们</option></select>
-          </label>
-          <p class="text-xs text-ink-muted">使用创建音色的同一账号和北京地域 API Key。点击下方「试听测试配音」检查效果，合成按百炼用量计费。</p>
-        </div>
-
-        <div id="elevenlabsFields" class="hidden space-y-3">
-        <div>
-          <label class="block text-xs font-semibold text-ink-secondary mb-1">
-            ElevenLabs API Key：
-            <a href="https://elevenlabs.io" target="_blank" class="text-danger hover:underline text-[11px] font-normal ml-2">获取 API Key ↗</a>
-          </label>
-          <div class="flex items-center gap-2">
-            <input type="password" id="elevenlabsKeyInput" oninput="onElevenlabsKeyInputChange()" onkeydown="if(event.key==='Enter'){event.preventDefault();loadElevenlabsVoices(true);}" placeholder="在此输入 xi-api-key（或在根目录 .env 中写入）..." class="flex-1 px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink" />
-            <button type="button" id="btnFetchElevenlabsVoices" onclick="loadElevenlabsVoices(true)" class="px-3 py-2 text-xs font-bold rounded-xl bg-danger-soft hover:bg-danger-hover text-danger hover:text-ink-inverse border border-danger-line transition shrink-0 cursor-pointer">
-              🔄 拉取我的音色
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <div class="flex items-center justify-between gap-2 mb-1">
-            <label class="block text-xs font-semibold text-ink-secondary">我的 ElevenLabs 音色列表 (Voice ID)：</label>
-            <div class="flex items-center gap-2">
-              <span id="elevenlabsVoiceStatus" class="text-[11px] text-ink-muted"></span>
-              <button type="button" id="btnPreviewElevenlabsVoice" onclick="previewSelectedElevenlabsVoice()" disabled class="px-2 py-0.5 text-[11px] font-semibold rounded-lg bg-subtle hover:bg-muted text-danger border border-line disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer">
-                ▶ 试听原声
-              </button>
+      <div class="flex-1 min-h-0 py-3 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <div class="lg:col-span-7 space-y-3">
+          <div>
+            <label class="block text-xs font-semibold text-ink-secondary mb-1">选择配音提供商：</label>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <label id="labelAudioProviderElevenlabs" class="flex items-center gap-2 p-2.5 rounded-xl border border-line bg-surface cursor-pointer text-xs font-bold text-ink-muted transition">
+                <input type="radio" name="audioProvider" value="elevenlabs" onchange="updateAudioProviderUI()" />
+                <span>ElevenLabs 云端配音</span>
+              </label>
+              <label id="labelAudioProviderVoicebox" class="flex items-center gap-2 p-2.5 rounded-xl border border-danger-line bg-danger-soft cursor-pointer text-xs font-bold text-danger transition">
+                <input type="radio" name="audioProvider" value="voicebox" checked onchange="updateAudioProviderUI()" />
+                <span>Voicebox 本地模型</span>
+              </label>
+              <label id="labelAudioProviderBailian" class="flex items-center gap-2 p-2.5 rounded-xl border border-line bg-surface cursor-pointer text-xs font-bold text-ink-muted transition">
+                <input type="radio" name="audioProvider" value="bailian" onchange="updateAudioProviderUI()" />
+                <span>阿里云百炼</span>
+              </label>
             </div>
           </div>
-          <select id="voiceIdSelect" onchange="onElevenlabsVoiceSelectChange()" class="w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink">
-            <option value="">请先输入 API Key 并点击「拉取我的音色」</option>
-          </select>
-        </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-semibold text-ink-secondary mb-1">语音模型 (Model)：</label>
-            <select id="elevenlabsModelSelect" onchange="syncElevenlabsStabilityStep(true)" class="w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink">
-              <option value="eleven_v4">Eleven v4（推荐，精细可调）</option>
-              <option value="eleven_v4_turbo">Eleven v4 Turbo（极速）</option>
-              <option value="eleven_v3">Eleven v3（表现力强，3档稳定度）</option>
+          <div id="bailianFields" class="hidden space-y-2.5">
+            <div class="flex items-center justify-between gap-2 text-xs text-ink-secondary">
+              <span>华北2（北京） · 千问云端配音</span>
+              <button type="button" id="btnFetchBailianVoices" onclick="loadBailianVoices(true)" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-surface hover:bg-muted border border-line-strong text-ink cursor-pointer">🔄 刷新音色</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label class="block text-xs font-semibold text-ink-secondary">百炼 API Key
+                <input type="password" id="bailianKeyInput" oninput="onBailianInputChange()" autocomplete="off" placeholder="输入北京地域的 API Key，自动记住" class="mt-1 w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink" />
+              </label>
+              <label class="block text-xs font-semibold text-ink-secondary">业务空间 ID（可选）
+                <input id="bailianWorkspaceInput" oninput="onBailianInputChange()" placeholder="留空使用北京默认接入地址" class="mt-1 w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink" />
+              </label>
+            </div>
+            <div id="bailianConfigStatus" class="text-xs text-ink-muted" role="status"></div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label class="block text-xs font-semibold text-ink-secondary">语音模型
+                <select id="bailianModelSelect" onchange="onBailianModelSelectChange()" class="mt-1 w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink">
+                  <option value="qwen-audio-3.1-tts-flash">qwen-audio-3.1-tts-flash</option>
+                  <option value="qwen-audio-3.0-tts-plus">qwen-audio-3.0-tts-plus</option>
+                </select>
+              </label>
+              <div class="block">
+                <div class="flex items-center justify-between text-xs font-semibold text-ink-secondary mb-1">
+                  <span>自定义音色</span>
+                  <button type="button" onclick="renameCurrentBailianVoice()" class="text-[11px] text-danger hover:underline cursor-pointer" title="为选中的百炼音色设置自定义中文别名">✏️ 设置别名</button>
+                </div>
+                <select id="bailianVoiceSelect" onchange="onBailianVoiceSelectChange()" class="w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink">
+                  <option value="">正在读取百炼音色列表…</option>
+                </select>
+              </div>
+            </div>
+            <p class="text-[11px] text-ink-muted">选择音色时会自动同步对应模型版本；合成按百炼用量计费。</p>
+          </div>
+
+          <div id="elevenlabsFields" class="hidden space-y-2.5">
+            <div>
+              <label class="block text-xs font-semibold text-ink-secondary mb-1">
+                ElevenLabs API Key：
+                <a href="https://elevenlabs.io" target="_blank" class="text-danger hover:underline text-[11px] font-normal ml-2">获取 API Key ↗</a>
+              </label>
+              <div class="flex items-center gap-2">
+                <input type="password" id="elevenlabsKeyInput" oninput="onElevenlabsKeyInputChange()" onkeydown="if(event.key==='Enter'){event.preventDefault();loadElevenlabsVoices(true);}" placeholder="在此输入 xi-api-key（或在根目录 .env 中写入）..." class="flex-1 px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink" />
+                <button type="button" id="btnFetchElevenlabsVoices" onclick="loadElevenlabsVoices(true)" class="px-3 py-2 text-xs font-bold rounded-xl bg-danger-soft hover:bg-danger-hover text-danger hover:text-ink-inverse border border-danger-line transition shrink-0 cursor-pointer">
+                  🔄 拉取我的音色
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <label class="block text-xs font-semibold text-ink-secondary">我的 ElevenLabs 音色列表 (Voice ID)：</label>
+                <div class="flex items-center gap-2">
+                  <span id="elevenlabsVoiceStatus" class="text-[11px] text-ink-muted"></span>
+                  <button type="button" id="btnPreviewElevenlabsVoice" onclick="previewSelectedElevenlabsVoice()" disabled class="px-2 py-0.5 text-[11px] font-semibold rounded-lg bg-subtle hover:bg-muted text-danger border border-line disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer">
+                    ▶ 试听原声
+                  </button>
+                </div>
+              </div>
+              <select id="voiceIdSelect" onchange="onElevenlabsVoiceSelectChange()" class="w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink">
+                <option value="">请先输入 API Key 并点击「拉取我的音色」</option>
+              </select>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-xs font-semibold text-ink-secondary mb-1">语音模型 (Model)：</label>
+                <select id="elevenlabsModelSelect" onchange="syncElevenlabsStabilityStep(true)" class="w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink">
+                  <option value="eleven_v4">Eleven v4（推荐，精细可调）</option>
+                  <option value="eleven_v4_turbo">Eleven v4 Turbo（极速）</option>
+                  <option value="eleven_v3">Eleven v3（表现力强，3档稳定度）</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-ink-secondary mb-1">语言 (Language)：</label>
+                <select id="elevenlabsLanguageSelect" onchange="onElevenlabsParamChange()" class="w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink">
+                  <option value="zh">中文（推荐）</option>
+                  <option value="">自动检测</option>
+                  <option value="en">English</option>
+                  <option value="ja">日本語</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 p-2.5 rounded-xl bg-subtle border border-line">
+              <div>
+                <div class="flex items-center justify-between text-xs mb-1">
+                  <span class="font-semibold text-ink-secondary">稳定性 (Stability)</span>
+                  <span id="elevenlabsStabilityLabel" class="font-mono text-danger font-bold">35%</span>
+                </div>
+                <input type="range" id="elevenlabsStabilitySlider" min="0" max="1" step="0.05" value="0.35" oninput="onElevenlabsParamChange()" class="w-full accent-rose-500 cursor-pointer" />
+                <div class="flex justify-between text-[10px] text-ink-muted mt-0.5">
+                  <span>创意</span>
+                  <span>稳健</span>
+                </div>
+              </div>
+              <div>
+                <div class="flex items-center justify-between text-xs mb-1">
+                  <span class="font-semibold text-ink-secondary">相似度 (Similarity)</span>
+                  <span id="elevenlabsSimilarityLabel" class="font-mono text-danger font-bold">80%</span>
+                </div>
+                <input type="range" id="elevenlabsSimilaritySlider" min="0" max="1" step="0.05" value="0.8" oninput="onElevenlabsParamChange()" class="w-full accent-rose-500 cursor-pointer" />
+                <div class="flex justify-between text-[10px] text-ink-muted mt-0.5">
+                  <span>低</span>
+                  <span>高</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="voiceboxFields">
+            <label class="block text-xs font-semibold text-ink-secondary mb-1">Voicebox 本地音色：</label>
+            <select id="voiceboxProfileSelect" onchange="onVoiceboxProfileSelectChange()" class="w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink">
+              <option value="">正在读取本地音色…</option>
             </select>
           </div>
+        </div>
+
+        <div class="lg:col-span-5 space-y-3">
           <div>
-            <label class="block text-xs font-semibold text-ink-secondary mb-1">语言 (Language)：</label>
-            <select id="elevenlabsLanguageSelect" onchange="onElevenlabsParamChange()" class="w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink">
-              <option value="zh">中文（推荐）</option>
-              <option value="">自动检测</option>
-              <option value="en">English</option>
-              <option value="ja">日本語</option>
-            </select>
+            <label class="block text-xs font-semibold text-ink-secondary mb-1">试听测试文本（仅用于「试听测试」）：</label>
+            <textarea id="sampleAudioText" rows="3" class="w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink">这是来自 WhyVideo 工作台的高保真纪录片旁白语音测试。</textarea>
           </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3 p-3 rounded-xl bg-subtle border border-line">
-          <div>
-            <div class="flex items-center justify-between text-xs mb-1">
-              <span class="font-semibold text-ink-secondary">稳定性 (Stability)</span>
-              <span id="elevenlabsStabilityLabel" class="font-mono text-danger font-bold">35%</span>
+          <div id="fullScriptSummaryBox" class="px-3 py-2 rounded-xl bg-ok-soft border border-ok-line text-xs text-ok">
+            📄 全片旁白：确认保存当前配音引擎设置后，点击主界面顶部的「🎙️ 生成音频」即可生成整部视频配音并对齐时间轴
+          </div>
+          <div id="voiceboxJobStatus" class="text-xs text-ink-secondary font-medium"></div>
+          <div id="modalVoiceSynthProgressWrap" class="hidden space-y-1">
+            <div class="flex items-center justify-between text-[11px] text-ok font-mono font-bold">
+              <span id="modalVoiceSynthSegText">0 / 0 段</span>
+              <span id="modalVoiceSynthPctText">0%</span>
             </div>
-            <input type="range" id="elevenlabsStabilitySlider" min="0" max="1" step="0.05" value="0.35" oninput="onElevenlabsParamChange()" class="w-full accent-rose-500 cursor-pointer" />
-            <div class="flex justify-between text-[10px] text-ink-muted mt-0.5">
-              <span>创意</span>
-              <span>稳健</span>
+            <div class="w-full h-2 rounded-full bg-subtle border border-line overflow-hidden">
+              <div id="modalVoiceSynthProgressBar" class="h-full rounded-full transition-all duration-300 bg-ok-solid" style="width: 0%;"></div>
             </div>
           </div>
-          <div>
-            <div class="flex items-center justify-between text-xs mb-1">
-              <span class="font-semibold text-ink-secondary">相似度 (Similarity)</span>
-              <span id="elevenlabsSimilarityLabel" class="font-mono text-danger font-bold">80%</span>
-            </div>
-            <input type="range" id="elevenlabsSimilaritySlider" min="0" max="1" step="0.05" value="0.8" oninput="onElevenlabsParamChange()" class="w-full accent-rose-500 cursor-pointer" />
-            <div class="flex justify-between text-[10px] text-ink-muted mt-0.5">
-              <span>低</span>
-              <span>高</span>
-            </div>
-          </div>
-        </div>
-        </div>
 
-        <div id="voiceboxFields">
-          <label class="block text-xs font-semibold text-ink-secondary mb-1">Voicebox 本地音色：</label>
-          <select id="voiceboxProfileSelect" onchange="onVoiceboxProfileSelectChange()" class="w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink">
-            <option value="">正在读取本地音色…</option>
-          </select>
-        </div>
-
-        <div>
-          <label class="block text-xs font-semibold text-ink-secondary mb-1">试听测试文本（仅用于「试听测试」）：</label>
-          <textarea id="sampleAudioText" rows="2" class="w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink">这是来自 WhyVideo 工作台的高保真纪录片旁白语音测试。</textarea>
-        </div>
-        <div id="fullScriptSummaryBox" class="px-3 py-2 rounded-xl bg-ok-soft border border-ok-line text-xs text-ok">
-          📄 全片旁白：确认保存当前配音引擎设置后，点击主界面顶部的「🎙️ 生成音频」即可生成整部视频配音并对齐时间轴
-        </div>
-        <div id="voiceboxJobStatus" class="text-xs text-ink-secondary font-medium"></div>
-        <div id="modalVoiceSynthProgressWrap" class="hidden space-y-1">
-          <div class="flex items-center justify-between text-[11px] text-ok font-mono font-bold">
-            <span id="modalVoiceSynthSegText">0 / 0 段</span>
-            <span id="modalVoiceSynthPctText">0%</span>
+          <div id="audioPlayerContainer" class="hidden p-3 rounded-xl bg-subtle border border-line">
+            <audio id="audioPreviewPlayer" controls class="w-full h-8"></audio>
           </div>
-          <div class="w-full h-2 rounded-full bg-subtle border border-line overflow-hidden">
-            <div id="modalVoiceSynthProgressBar" class="h-full rounded-full transition-all duration-300 bg-ok-solid" style="width: 0%;"></div>
-          </div>
-        </div>
-
-        <div id="audioPlayerContainer" class="hidden p-3 rounded-xl bg-subtle border border-line">
-          <audio id="audioPreviewPlayer" controls class="w-full h-8"></audio>
         </div>
       </div>
 
-      <div class="flex flex-wrap justify-end gap-2.5 pt-3 border-t border-line">
+      <div class="shrink-0 flex flex-wrap justify-end gap-2.5 pt-3 border-t border-line">
         <button onclick="toggleAudioModal()" class="px-4 py-2 text-xs font-semibold rounded-xl card hover:border-line-strong text-ink-secondary cursor-pointer">
           取消
         </button>

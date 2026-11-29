@@ -12,6 +12,15 @@ import { downloadUrlAsset, getDownloadProgress } from '../packages/qc-tools/ui-s
 import { registerProjectAsset } from '../packages/qc-tools/ui-server/lib/media-gateway.mjs';
 
 const publicDir = path.join(ROOT_DIR, 'packages/qc-tools/ui-server/public');
+const publishScripts = ['js/publish-studio.js', 'js/publish-youtube.js', 'js/publish-foreign-dub.js'];
+function runPublishScriptsInContext(context) {
+  for (const file of publishScripts) {
+    vm.runInContext(fs.readFileSync(path.join(publicDir, file), 'utf8'), context, { filename: file });
+  }
+}
+function readAllPublishScripts() {
+  return publishScripts.map((file) => fs.readFileSync(path.join(publicDir, file), 'utf8')).join('\n');
+}
 const assembled = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   .replace(/  <!--PARTIAL:([a-z-]+)-->\n\n/gm, (_, name) =>
     fs.readFileSync(path.join(publicDir, 'partials', name + '.html'), 'utf8'));
@@ -234,9 +243,7 @@ test('opt-in CaptionLayer is gated by burn_in_captions and publish-studio SRT up
     },
   });
 
-  vm.runInContext(fs.readFileSync(path.join(publicDir, 'js/publish-studio.js'), 'utf8'), context, {
-    filename: 'js/publish-studio.js',
-  });
+  runPublishScriptsInContext(context);
 
   const captionInput = getElement('publishCaptionFile');
   const captionsArea = getElement('publishCaptions');
@@ -393,9 +400,7 @@ test('publish routes and publish-studio generate, persist and resolve AI covers 
       },
     });
 
-    vm.runInContext(fs.readFileSync(path.join(publicDir, 'js/publish-studio.js'), 'utf8'), context, {
-      filename: 'js/publish-studio.js',
-    });
+    runPublishScriptsInContext(context);
 
     await context.generatePublishCover();
     assert.equal(vmFetches.length, 0);
@@ -456,7 +461,7 @@ test('project video path uses project id, resolves fallback files, and publish-s
     fs.rmSync(tmpOut, { recursive: true, force: true });
   }
 
-  const publishJs = fs.readFileSync(path.join(publicDir, 'js/publish-studio.js'), 'utf8');
+  const publishJs = readAllPublishScripts();
   assert.ok(!publishJs.includes('final_video_1080p.mp4'));
   assert.ok(publishJs.includes('/api/publish/video'));
 });
@@ -598,7 +603,7 @@ test('english dub service splits long text, formats non-overlapping SRT, and pub
   assert.ok(publishHtml.includes('id="youtubeMultiLangSummary"'));
   assert.ok(publishHtml.includes('id="youtubeStudioLanguagesLink"'));
 
-  const publishJsSrc = fs.readFileSync(path.join(publicDir, 'js/publish-studio.js'), 'utf8');
+  const publishJsSrc = readAllPublishScripts();
   assert.ok(publishJsSrc.includes('part=localizations'));
 
   const elements = new Map();
@@ -638,7 +643,7 @@ test('english dub service splits long text, formats non-overlapping SRT, and pub
       return { ok: true, text: async () => '' };
     },
   });
-  vm.runInContext(publishJsSrc, langCtx, { filename: 'js/publish-studio.js' });
+  runPublishScriptsInContext(langCtx);
   await langCtx.switchPublishLanguage('en');
   assert.equal(getElement('youtubeSourceLanguage').value, 'zh-Hans');
   assert.equal(getElement('youtubeCaptionLanguage').value, 'zh-Hans');
@@ -1001,4 +1006,120 @@ test('POST /api/delete-project allows superuser on unowned/default project and o
     fs.rmSync(ownedDir, { recursive: true, force: true });
     fs.rmSync(otherOwnedDir, { recursive: true, force: true });
   }
+});
+
+test('youtube publish language checkboxes validate missing audio/SRT and gate upload', async () => {
+  const storage = new Map();
+  const elements = new Map();
+  const makeClassList = (initialHidden = false) => {
+    const classes = new Set(initialHidden ? ['hidden'] : []);
+    return {
+      add: (c) => classes.add(c),
+      remove: (c) => classes.delete(c),
+      toggle: (c, force) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (force ? classes.add(c) : classes.delete(c))),
+      contains: (c) => classes.has(c),
+    };
+  };
+  const getElement = (id) => {
+    if (!elements.has(id)) {
+      const isCheckbox = ['youtubePublishLangZh', 'youtubePublishLangEn', 'youtubePublishLangJa'].includes(id);
+      const isInitiallyHidden = ['youtubePublishReadinessAlert', 'youtubePublishGotoForeignDubBtn'].includes(id);
+      elements.set(id, {
+        value: id === 'youtubeSourceLanguage' || id === 'youtubeCaptionLanguage' ? 'zh-Hans' : '',
+        checked: id === 'youtubePublishLangZh' ? true : isCheckbox ? false : undefined,
+        textContent: '',
+        innerHTML: '',
+        src: '',
+        href: '',
+        download: '',
+        disabled: false,
+        files: [],
+        dataset: {},
+        classList: makeClassList(isInitiallyHidden),
+        removeAttribute(attr) { delete this[attr]; },
+        addEventListener() {},
+      });
+    }
+    return elements.get(id);
+  };
+  let enAudioReady = false;
+  let enSrtReady = false;
+  const fetchCalls = [];
+  const ctx = vm.createContext({
+    console, Promise, URL, Blob, encodeURIComponent,
+    activeProjectId: 'proj_readiness',
+    document: { getElementById: getElement },
+    localStorage: {
+      getItem: (k) => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
+    },
+    sessionStorage: { getItem: () => null, setItem() {} },
+    setInterval: () => 1,
+    clearInterval() {},
+    showToast() {},
+    confirm: () => { throw new Error('Should not prompt confirm when readiness fails'); },
+    fetch: async (url) => {
+      fetchCalls.push(url);
+      if (url.includes('/api/publish/video')) return { ok: true, json: async () => ({ hasVideo: true, videoUrl: '/output/proj_readiness/final.mp4' }) };
+      if (url.includes('/captions/captions.srt')) return { ok: true, text: async () => '1\n00:00:00,000 --> 00:00:02,000\n中文字幕\n' };
+      if (url.includes('/api/publish/cover')) return { ok: true, json: async () => ({ coverUrl: null }) };
+      if (url.includes('/api/publish/english-dub')) {
+        const isJa = url.includes('lang=ja');
+        if (!isJa && (enAudioReady || enSrtReady)) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              lang: 'en',
+              audioUrl: enAudioReady ? '/output/proj_readiness/proj_readiness_en.mp3' : null,
+              srtText: enSrtReady ? '1\n00:00:00,000 --> 00:00:02,000\nEnglish subtitle\n' : '',
+              job: null,
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true, lang: isJa ? 'ja' : 'en', audioUrl: null, srtText: '', job: null }) };
+      }
+      if (url.includes('/api/voicebox/profiles')) return { ok: true, json: async () => ({ ok: true, profiles: [] }) };
+      if (url.includes('googleapis.com')) throw new Error('Must not call YouTube API before readiness passes');
+      return { ok: true, json: async () => ({}) };
+    },
+  });
+  runPublishScriptsInContext(ctx);
+  await ctx.loadPublishProject();
+
+  // Default: only zh checked and zh SRT is loaded -> alert stays hidden
+  assert.equal(getElement('youtubePublishLangZh').checked, true);
+  assert.equal(getElement('youtubePublishLangEn').checked, false);
+  assert.equal(getElement('youtubePublishReadinessAlert').classList.contains('hidden'), true);
+
+  // Check English without English audio/SRT -> alert shows missing audio & SRT and sets target jump lang
+  getElement('youtubePublishLangEn').checked = true;
+  ctx.onYoutubePublishLangChange();
+  assert.equal(getElement('youtubePublishReadinessAlert').classList.contains('hidden'), false);
+  assert.match(getElement('youtubePublishReadinessText').textContent, /英语配音音频未生成/);
+  assert.match(getElement('youtubePublishReadinessText').textContent, /英语字幕未生成/);
+  assert.equal(vm.runInContext('youtubeFirstMissingForeignLang', ctx), 'en');
+  assert.equal(getElement('youtubePublishGotoForeignDubBtn').classList.contains('hidden'), false);
+
+  // Uncheck English -> alert clears
+  getElement('youtubePublishLangEn').checked = false;
+  ctx.onYoutubePublishLangChange();
+  assert.equal(getElement('youtubePublishReadinessAlert').classList.contains('hidden'), true);
+
+  // When English audio + SRT exist, checking English passes readiness
+  enAudioReady = true;
+  enSrtReady = true;
+  await ctx.loadEnglishDubState('proj_readiness', vm.runInContext('publishRequest', ctx), 'en', { hydrateOnly: true });
+  getElement('youtubePublishLangEn').checked = true;
+  ctx.onYoutubePublishLangChange();
+  assert.equal(getElement('youtubePublishReadinessAlert').classList.contains('hidden'), true);
+
+  // Checking Japanese (missing audio/SRT) blocks uploadYoutubeVideo before touching YouTube API
+  getElement('youtubePublishLangJa').checked = true;
+  ctx.onYoutubePublishLangChange();
+  await ctx.uploadYoutubeVideo();
+  assert.match(getElement('youtubeUploadStatus').textContent, /日语配音音频未生成/);
+  assert.match(getElement('youtubeUploadStatus').textContent, /日语字幕未生成/);
+  assert.equal(fetchCalls.some((u) => u.includes('googleapis.com')), false);
 });

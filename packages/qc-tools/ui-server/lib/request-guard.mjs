@@ -8,6 +8,7 @@ export const GLOBAL_ROUTES = new Set([
   '/api/projects',
   '/api/voicebox/profiles',
   '/api/bailian/config',
+  '/api/bailian/voices',
   '/api/voice-input/status',
   '/api/transcribe-voice',
   '/api/elevenlabs/voices',
@@ -169,6 +170,17 @@ export function injectSharedServiceCredentials(req, url, pathname, body, shared,
     } else if (pathname === '/api/synthesize-voice' && body.provider === 'bailian') {
       body.apiKey = hasExplicitElevenlabsKey ? rawBodyKey : (shared.bailianApiKey || '');
       if (req.user.role !== 'superuser') body.workspaceId = shared.bailianWorkspaceId || '';
+    } else if (pathname === '/api/publish/english-dub/generate' && body.engine === 'bailian') {
+      body.apiKey = hasExplicitElevenlabsKey ? rawBodyKey : (shared.bailianForeignDubApiKey || shared.bailianApiKey || '');
+      if (req.user.role !== 'superuser' || !String(body.wsUrl || '').trim()) {
+        body.wsUrl = shared.bailianForeignDubWsUrl || '';
+      }
+      if (!String(body.modelId || '').trim()) {
+        body.modelId = shared.bailianForeignDubModel || '';
+      }
+      if (!String(body.voiceId || '').trim()) {
+        body.voiceId = shared.bailianForeignDubVoice || '';
+      }
     } else if (ELEVENLABS_KEY_ROUTES.has(pathname)) {
       body.apiKey = hasExplicitElevenlabsKey ? rawBodyKey : (shared.elevenlabsApiKey || '');
     } else {

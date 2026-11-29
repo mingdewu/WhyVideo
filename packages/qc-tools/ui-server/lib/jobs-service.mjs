@@ -354,7 +354,7 @@ export async function runElevenlabsFullJob(job, options) {
 export async function runBailianJob(job, options) {
   return runCloudVoiceJob(job, options);
 }
-async function runCloudVoiceJob(job, { fullText, voiceId, modelId, stability, similarityBoost, languageCode, apiKey, workspaceId }) {
+async function runCloudVoiceJob(job, { fullText, voiceId, modelId, stability, similarityBoost, languageCode, apiKey, workspaceId, wsUrl = '' }) {
   const bailian = job.provider === 'bailian';
   const label = bailian ? '阿里云百炼' : 'ElevenLabs';
   const curPaths = getPaths(job.projectId);
@@ -395,7 +395,7 @@ async function runCloudVoiceJob(job, { fullText, voiceId, modelId, stability, si
 
       const segName = `seg_${String(i + 1).padStart(3, '0')}.${bailian ? 'wav' : 'mp3'}`;
       if (bailian) {
-        await synthesizeWithBailian({text:chunks[i], voiceId, modelId, apiKey, workspaceId,
+        await synthesizeWithBailian({text:chunks[i], voiceId, modelId, apiKey, workspaceId, wsUrl,
           outputPath:path.join(tmpDir, segName), signal:controller.signal});
       } else {
         const ttsPayload = buildElevenlabsTtsPayload({
