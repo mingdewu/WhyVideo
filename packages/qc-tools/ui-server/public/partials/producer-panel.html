@@ -74,6 +74,9 @@
           <button type="button" id="btnSynthFull" onclick="synthesizeFullNarration()" class="px-2.5 py-1 rounded-lg text-ink-inverse border border-ok-line font-extrabold transition cursor-pointer shadow-sm bg-ok-solid hover:bg-ok-hover" title="使用已保存的配音引擎设置，自动合并全部分镜文案生成整部视频配音并对齐时间轴">
             🎙️ 生成音频
           </button>
+          <button type="button" id="btnOpenForeignDubModal" onclick="openProducerForeignDubModal()" class="px-2.5 py-1 rounded-lg bg-surface hover:bg-subtle border border-line-strong text-ink font-bold transition cursor-pointer shadow-sm" title="提前生成英语或日语配音音轨（用于 YouTube 多语言音轨，不影响中文主时间轴）">
+            🌐 外语配音
+          </button>
           <button type="button" id="btnCancelVoiceboxMain" onclick="cancelVoiceboxJob()" class="hidden px-2.5 py-1 rounded-lg bg-danger-soft hover:bg-danger-hover border border-danger-line text-danger hover:text-ink-inverse font-bold transition cursor-pointer shadow-sm" title="取消当前正在运行的配音任务">
             🛑 取消配音
           </button>

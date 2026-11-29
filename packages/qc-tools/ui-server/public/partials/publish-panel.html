@@ -127,62 +127,68 @@
         </div>
       </div>
 
-      <!-- 3. 字幕与配音（紧凑排版，支持一键翻译+配音+Whisper字幕） -->
+      <!-- 3. 字幕（独立卡片：中文直接编辑/下载，外语直接按中文字幕时间轴翻译，无需配音） -->
       <div class="bg-surface border border-line rounded-2xl p-5 space-y-3">
         <div class="flex flex-wrap justify-between items-center gap-2">
           <div class="flex items-center gap-2">
-            <h3 class="font-bold">字幕与配音</h3>
+            <h3 class="font-bold">字幕</h3>
             <span id="publishCaptionLangBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-subtle border border-line text-ink-secondary">中文</span>
           </div>
           <span id="publishCaptionSummary" class="text-xs text-ink-muted">正在检查字幕…</span>
         </div>
 
         <!-- 中文模式紧凑操作条 -->
-        <div id="publishZhCaptionBar" class="flex flex-wrap items-center justify-between gap-2">
-          <label class="text-xs text-ink-muted">替换本地 SRT：<input type="file" id="publishCaptionFile" accept=".srt,text/plain" class="ml-1 text-xs text-ink-secondary"></label>
-          <button type="button" onclick="downloadPublishCaptions()" class="bg-surface hover:bg-subtle border border-line-strong text-ink px-3 py-1.5 rounded-lg text-sm">下载字幕 (.srt)</button>
+        <div id="publishZhCaptionBar" class="space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label class="text-xs text-ink-muted">替换本地 SRT：<input type="file" id="publishCaptionFile" accept=".srt,text/plain" class="ml-1 text-xs text-ink-secondary"></label>
+            <button type="button" onclick="downloadPublishCaptions()" class="bg-surface hover:bg-subtle border border-line-strong text-ink px-3 py-1.5 rounded-lg text-sm">下载字幕 (.srt)</button>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-subtle border border-line p-2.5">
+            <span class="text-xs text-ink-secondary">无需配音，直接按中文字幕时间轴翻译：</span>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="translatePublishSrt('en')" class="bg-action hover:bg-action-hover text-ink-inverse px-3 py-1.5 rounded-lg text-xs font-bold">🌐 一键翻译生成英语字幕 (.srt)</button>
+              <button type="button" onclick="translatePublishSrt('ja')" class="bg-action hover:bg-action-hover text-ink-inverse px-3 py-1.5 rounded-lg text-xs font-bold">🌐 一键翻译生成日语字幕 (.srt)</button>
+            </div>
+          </div>
         </div>
 
-        <!-- 外语模式（English / 日本語）一键：中文终稿大模型翻译 -> 本地配音 -> 本地 Whisper 字幕 -->
-        <div id="publishForeignDubBox" class="hidden space-y-2.5">
-          <p id="publishForeignDubTitle" class="text-xs text-ink-muted">一键自动完成：大模型翻译中文终稿 → 本地 Voicebox（或 ElevenLabs）配音 → 本地 Whisper 生成同步 SRT。</p>
-          <div class="flex flex-wrap gap-2 items-center text-sm">
-            <select id="englishDubEngine" onchange="onEnglishDubEngineChange()" class="p-2 bg-input border border-line rounded-lg text-sm">
-              <option value="voicebox">本地 Voicebox（免费）</option>
-              <option value="elevenlabs">ElevenLabs（积分）</option>
-            </select>
-            <div id="englishDubVoiceboxRow" class="flex flex-wrap gap-2 items-center">
-              <select id="englishDubVoiceboxProfile" class="p-2 bg-input border border-line rounded-lg text-sm">
-                <option value="">自动选择对应语言音色</option>
-              </select>
-              <button type="button" onclick="loadEnglishDubVoiceboxProfiles(true)" class="bg-surface hover:bg-subtle border border-line-strong text-ink px-2.5 py-1.5 rounded-lg text-xs">刷新音色</button>
-            </div>
-            <div id="englishDubElevenlabsRow" class="hidden flex flex-wrap gap-2 items-center">
-              <select id="englishDubElevenlabsVoiceId" onchange="try { if (this.value) localStorage.setItem('whyvideo_elevenlabs_voice_id', this.value); } catch {}" class="p-2 bg-input border border-line rounded-lg text-sm">
-                <option value="">请先点击拉取音色</option>
-              </select>
-              <button type="button" id="btnFetchPublishElevenlabsVoices" onclick="loadPublishElevenlabsVoices(true)" class="bg-surface hover:bg-subtle border border-line-strong text-ink px-2.5 py-1.5 rounded-lg text-xs">拉取音色</button>
-            </div>
+        <!-- 外语模式（English / 日本語）独立字幕操作条 -->
+        <div id="publishForeignCaptionBar" class="hidden space-y-2.5">
+          <p class="text-xs text-ink-muted">直接按中文字幕时间轴翻译，无需生成外语配音，生成后自动保存为 YouTube 软字幕轨。</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="publishTranslateSrtBtn" type="button" onclick="translatePublishSrt()" class="bg-action hover:bg-action-hover text-ink-inverse disabled:opacity-50 disabled:cursor-not-allowed px-3.5 py-2 rounded-lg font-bold text-sm">🌐 一键翻译中文字幕 → 英语字幕 (.srt)</button>
+            <button type="button" onclick="savePublishCurrentSrt()" class="bg-ok-solid hover:bg-ok-hover text-ink-inverse px-3 py-2 rounded-lg font-bold text-sm">💾 保存字幕修改</button>
+            <button type="button" onclick="downloadPublishCaptions()" class="bg-surface hover:bg-subtle border border-line-strong text-ink px-3 py-2 rounded-lg text-sm">⬇️ 下载字幕 (.srt)</button>
           </div>
-          <div class="flex flex-wrap gap-2 items-center">
-            <button id="englishDubGenerateBtn" type="button" onclick="startEnglishDubGenerate()" class="bg-action hover:bg-action-hover text-ink-inverse disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2 rounded-lg font-bold text-sm">🎙️ 一键翻译并生成配音 + 字幕</button>
-            <button id="englishDubCancelBtn" type="button" onclick="cancelEnglishDubGenerate()" class="hidden bg-surface hover:bg-subtle border border-line-strong text-ink px-3 py-2 rounded-lg text-sm">取消</button>
-            <button type="button" onclick="downloadPublishCaptions()" class="bg-surface hover:bg-subtle border border-line-strong text-ink px-3 py-2 rounded-lg text-sm">下载字幕 (.srt)</button>
-          </div>
-          <p id="englishDubStatus" class="text-xs text-ink-muted" aria-live="polite"></p>
-          <div class="flex flex-wrap items-center gap-3">
-            <audio id="englishDubAudio" controls class="hidden flex-1 min-w-[200px] h-9"></audio>
-            <a id="englishDubAudioDownload" class="hidden text-xs text-info underline shrink-0" download="dub.mp3">下载配音 (.mp3)</a>
-          </div>
+          <label class="block text-xs text-ink-muted">替换本地 SRT：<input type="file" id="publishForeignCaptionFile" accept=".srt,text/plain" class="ml-1 text-xs text-ink-secondary"></label>
         </div>
+
+        <p id="publishCaptionTranslateStatus" class="text-xs text-ink-muted" aria-live="polite"></p>
 
         <details id="publishSrtDetails" class="pt-1">
-          <summary class="text-xs text-ink-muted cursor-pointer select-none">查看字幕 / 外语译稿内容（可选）</summary>
-          <div class="mt-2 space-y-2">
-            <textarea id="publishCaptions" rows="5" class="w-full p-2.5 bg-input border border-line rounded-lg font-mono text-xs focus:outline-none focus:border-ink" placeholder="未找到字幕文件"></textarea>
-            <textarea id="englishDubScript" rows="4" class="hidden w-full p-2.5 bg-input border border-line rounded-lg text-xs focus:outline-none focus:border-ink" placeholder="留空点击生成时会自动翻译中文终稿；也可在此粘贴自定义外语旁白稿"></textarea>
+          <summary class="text-xs text-ink-muted cursor-pointer select-none">查看 / 编辑当前语言 SRT 字幕内容</summary>
+          <div class="mt-2">
+            <textarea id="publishCaptions" rows="6" class="w-full p-2.5 bg-input border border-line rounded-lg font-mono text-xs focus:outline-none focus:border-ink" placeholder="未找到字幕文件"></textarea>
           </div>
         </details>
+      </div>
+
+      <!-- 4. 外语配音音轨预览与下载（生成入口已移至第二步「🎬 视觉分镜台 → 🌐 外语配音」） -->
+      <div id="publishForeignDubBox" class="hidden bg-surface border border-line rounded-2xl p-5 space-y-3">
+        <div class="flex flex-wrap justify-between items-center gap-2">
+          <div class="flex items-center gap-2">
+            <h3 class="font-bold">🎙️ 外语配音音轨</h3>
+            <span id="publishForeignDubLangBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-subtle border border-line text-ink-secondary">English</span>
+          </div>
+          <button type="button" onclick="openProducerForeignDubFromPublish()" class="bg-surface hover:bg-subtle border border-line-strong text-ink px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">
+            前往分镜台生成 / 管理 →
+          </button>
+        </div>
+        <p id="publishForeignDubStatus" class="text-xs text-ink-muted" aria-live="polite">正在检查是否已在视觉分镜台生成外语配音…</p>
+        <div class="flex flex-wrap items-center gap-3">
+          <audio id="publishForeignDubAudio" controls class="hidden flex-1 min-w-[200px] h-9"></audio>
+          <a id="publishForeignDubDownload" class="hidden text-xs text-info underline shrink-0" download="dub.mp3">⬇️ 下载配音 (.mp3)</a>
+        </div>
       </div>
     </div>
   </div>

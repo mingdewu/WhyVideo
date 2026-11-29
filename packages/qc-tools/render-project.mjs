@@ -52,6 +52,38 @@ export function computeRenderCacheKey(propsPath, { preview = false, chunkFrames 
   return hash.digest('hex');
 }
 
+export function computeChunkCacheKeys(props, chunks, { preview = false } = {}) {
+  const tracks = Array.isArray(props?.timeline_tracks) ? props.timeline_tracks : [];
+  const captions = Array.isArray(props?.caption_track?.captions) ? props.caption_track.captions : [];
+  const burnCaptions = Boolean(props?.burn_in_captions ?? props?.caption_track?.burn_in_captions);
+  const globalSpec = JSON.stringify({
+    preview: Boolean(preview),
+    video_config: props?.video_config || null,
+    audio_track: props?.audio_track || null,
+    burn_in_captions: burnCaptions,
+  });
+  return (chunks || []).map((c) => {
+    const start = c.startFrame;
+    const end = c.endFrame;
+    const overlappingTracks = tracks.filter((t) => {
+      const tStart = Number(t.from_frame) || 0;
+      const tEnd = tStart + (Number(t.duration_in_frames) || 0);
+      return tEnd > start && tStart <= end;
+    });
+    const overlappingCaptions = burnCaptions
+      ? captions.filter((cap) => {
+          const cStart = Number(cap.from_frame) || 0;
+          const cEnd = cStart + (Number(cap.duration_in_frames) || 0);
+          return cEnd > start && cStart <= end;
+        })
+      : [];
+    const h = createHash('sha256');
+    h.update(globalSpec);
+    h.update(JSON.stringify({ start, end, tracks: overlappingTracks, captions: overlappingCaptions }));
+    return h.digest('hex');
+  });
+}
+
 export function projectRenderPaths(projectId) {
   const paths = getProjectPaths(projectId);
   const { projectDir } = paths;
@@ -399,31 +431,26 @@ export async function renderProject(projectId, options = {}) {
   const chunkDir = path.join(paths.outputDir, '.render-cache');
   const cacheMetaPath = path.join(chunkDir, 'cache-meta.json');
   const cacheKey = computeRenderCacheKey(paths.propsPath, { preview, chunkFrames, totalFrames });
+  const chunkKeys = computeChunkCacheKeys(initialCmd.props, chunks, { preview });
 
-  let cacheValid = false;
+  let existingMeta = null;
   if (fs.existsSync(cacheMetaPath)) {
     try {
-      const meta = JSON.parse(fs.readFileSync(cacheMetaPath, 'utf8'));
-      cacheValid = meta && meta.cacheKey === cacheKey;
+      existingMeta = JSON.parse(fs.readFileSync(cacheMetaPath, 'utf8'));
     } catch {}
   }
-  if (!cacheValid) {
+  const sameShape =
+    existingMeta &&
+    existingMeta.projectId === projectId &&
+    Boolean(existingMeta.preview) === preview &&
+    Number(existingMeta.totalFrames) === totalFrames &&
+    Number(existingMeta.chunkFrames) === chunkFrames;
+
+  if (!sameShape) {
     if (fs.existsSync(chunkDir)) {
       try { fs.rmSync(chunkDir, { recursive: true, force: true }); } catch {}
     }
     fs.mkdirSync(chunkDir, { recursive: true });
-    fs.writeFileSync(
-      cacheMetaPath,
-      JSON.stringify({
-        cacheKey,
-        projectId,
-        preview,
-        totalFrames,
-        chunkFrames,
-        updatedAt: new Date().toISOString(),
-      }, null, 2),
-      'utf8'
-    );
   } else {
     fs.mkdirSync(chunkDir, { recursive: true });
     for (const entry of fs.readdirSync(chunkDir)) {
@@ -431,7 +458,31 @@ export async function renderProject(projectId, options = {}) {
         try { fs.unlinkSync(path.join(chunkDir, entry)); } catch {}
       }
     }
+    if (Array.isArray(existingMeta.chunkKeys)) {
+      for (const c of chunks) {
+        if (existingMeta.chunkKeys[c.index] && existingMeta.chunkKeys[c.index] !== chunkKeys[c.index]) {
+          const staleChunkName = `chunk_${String(c.index).padStart(3, '0')}_${c.startFrame}-${c.endFrame}.mp4`;
+          const staleChunkPath = path.join(chunkDir, staleChunkName);
+          if (fs.existsSync(staleChunkPath)) {
+            try { fs.unlinkSync(staleChunkPath); } catch {}
+          }
+        }
+      }
+    }
   }
+  fs.writeFileSync(
+    cacheMetaPath,
+    JSON.stringify({
+      cacheKey,
+      chunkKeys,
+      projectId,
+      preview,
+      totalFrames,
+      chunkFrames,
+      updatedAt: new Date().toISOString(),
+    }, null, 2),
+    'utf8'
+  );
 
   const chunkChildren = new Set();
   const registerChild = (child) => {

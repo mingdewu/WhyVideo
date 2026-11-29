@@ -135,6 +135,9 @@ const SceneDispatcher: React.FC<{ track: TimelineTrackProp; isFinalRender?: bool
   const isMissing =
     track.status === "NEEDS_HUMAN_ASSET" ||
     track.render_mode === "placeholder_awaiting_human_asset";
+  const isImageAsset =
+    track.approved_asset?.type === "image" ||
+    /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(track.approved_asset?.src || "");
   const opacity = computeSceneTransitionOpacity(
     frame,
     track.duration_in_frames,
@@ -146,10 +149,10 @@ const SceneDispatcher: React.FC<{ track: TimelineTrackProp; isFinalRender?: bool
       <AbsoluteFill style={{ opacity }}>
         {isMissing ? (
           <MissingAssetScene track={track} />
+        ) : track.visual_type === "photo_motion" || (track.visual_type === "broll_video" && isImageAsset) ? (
+          <PhotoMotionScene track={track} />
         ) : track.visual_type === "broll_video" ? (
           <BrollScene track={track} />
-        ) : track.visual_type === "photo_motion" ? (
-          <PhotoMotionScene track={track} />
         ) : track.visual_type === "kinetic_text" ? (
           <KineticTextScene track={track} />
         ) : track.visual_type === "timeline" ? (

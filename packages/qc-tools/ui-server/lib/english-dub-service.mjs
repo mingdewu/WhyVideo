@@ -3,11 +3,11 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { rootDir, getPaths } from './config.mjs';
-import { callOpenRouterText } from './llm-gateway.mjs';
+import { callOpenRouterText, extractJsonFromText } from './llm-gateway.mjs';
 import { synthesizeWithVoicebox } from '../../synthesize-voicebox.mjs';
 import { buildElevenlabsTtsPayload } from '../../synthesize-elevenlabs.mjs';
 import { probeDurationMs } from '../../narration-timing.mjs';
-import { renderSrt } from './publish-localization.mjs';
+import { parseSrt, renderSrt } from './publish-localization.mjs';
 
 export const englishDubJobs = new Map();
 const englishDubControllers = new Map();
@@ -425,6 +425,131 @@ export function extractChineseSourceNarration(paths) {
   return '';
 }
 
+/** 直接按时间轴将中文字幕 (captions.srt) 翻译为英文或日文字幕，不依赖配音与 Whisper */
+export async function translateSrtFromChinese(
+  projectId,
+  paths,
+  targetLang = 'en',
+  { sourceSrt = '', batchSize = 25, concurrency = 2, maxRetries = 3, retryDelayMs = 800 } = {}
+) {
+  const safeLang = normalizeDubLang(targetLang);
+  const langName = safeLang === 'ja' ? '日语 (日本語)' : '英语 (English)';
+  const maxCharsPerLine = safeLang === 'ja' ? 26 : 42;
+
+  let rawZhSrt = String(sourceSrt || '').trim();
+  if (!rawZhSrt) {
+    const zhSrtPath = path.join(paths.publicDir, 'captions', 'captions.srt');
+    if (fs.existsSync(zhSrtPath)) {
+      rawZhSrt = fs.readFileSync(zhSrtPath, 'utf8').trim();
+    }
+  }
+  if (!rawZhSrt) {
+    throw new Error('未找到中文字幕 (captions.srt)，请先在视觉分镜台生成或保存中文字幕。');
+  }
+
+  const { cues } = parseSrt(rawZhSrt);
+  if (!cues.length) {
+    throw new Error('中文字幕内容为空，无法翻译。');
+  }
+
+  let cfg = {};
+  if (paths?.promptConfigPath && fs.existsSync(paths.promptConfigPath)) {
+    try { cfg = JSON.parse(fs.readFileSync(paths.promptConfigPath, 'utf8')); } catch {}
+  }
+  const llmOptions = {
+    model: cfg.translateModel || cfg.textModel || cfg.selected_text_model || cfg.writerModel,
+    apiKey: cfg.apiKey,
+    baseUrl: cfg.baseUrl,
+    maxTokens: 6144,
+  };
+
+  const size = Math.max(5, Math.min(80, Number(batchSize) || 25));
+  const batches = [];
+  for (let i = 0; i < cues.length; i += size) {
+    batches.push(cues.slice(i, i + size));
+  }
+
+  const translatedMap = new Map();
+  let nextBatch = 0;
+  const workerCount = Math.min(Math.max(1, Number(concurrency) || 2), batches.length);
+  const attempts = Math.max(1, Number(maxRetries) || 3);
+  const baseDelayMs = Math.max(0, Number(retryDelayMs) || 0);
+  const systemPrompt = `你是一位资深 YouTube 纪录片字幕翻译专家。请将输入的中文 SRT 字幕逐条精准翻译为自然、简洁、适合视频底部阅读的${langName}字幕。要求：1. 严格保留输入 JSON 中的每一个数字编号键，逐条一一对应，不得合并、遗漏或新增条目；2. 忠实保留数字、金额、人名、地名与观点；3. 仅返回纯 JSON 对象（例如 {"1": "...", "2": "..."}），严禁包含 Markdown 代码块或任何解释。`;
+
+  const translateBatchWithRecovery = async (batch, batchLabel) => {
+    const payload = {};
+    for (const cue of batch) {
+      payload[cue.index] = cue.text.replace(/\s*\n\s*/g, ' ').trim();
+    }
+    const serializedPayload = JSON.stringify(payload);
+    let lastError = '';
+
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const rawReply = await callOpenRouterText(systemPrompt, serializedPayload, llmOptions);
+      if (rawReply) {
+        const parsed = extractJsonFromText(rawReply);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const cue of batch) {
+            const translated = String(parsed?.[cue.index] ?? parsed?.[String(cue.index)] ?? '').trim();
+            translatedMap.set(cue.index, translated ? wrapSubtitleLines(translated, maxCharsPerLine, 2) : cue.text);
+          }
+          return;
+        }
+        lastError = '模型返回格式无效，未解析出有效 JSON 对象';
+      } else {
+        lastError = globalThis.__lastWriterLlmError || '模型返回了空内容，请重试或更换模型';
+      }
+
+      if (attempt < attempts && baseDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
+      }
+    }
+
+    if (batch.length > 6) {
+      const mid = Math.ceil(batch.length / 2);
+      const left = batch.slice(0, mid);
+      const right = batch.slice(mid);
+      await translateBatchWithRecovery(left, `${batchLabel}-a`);
+      await translateBatchWithRecovery(right, `${batchLabel}-b`);
+      return;
+    }
+
+    throw new Error(`${batchLabel} 字幕翻译失败：${lastError}`);
+  };
+
+  const runBatchWorker = async () => {
+    while (nextBatch < batches.length) {
+      const batchIdx = nextBatch++;
+      const batch = batches[batchIdx];
+      await translateBatchWithRecovery(batch, `第 ${batchIdx + 1}/${batches.length} 批`);
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runBatchWorker()));
+
+  const translatedCues = cues.map((cue, idx) => ({
+    index: String(idx + 1),
+    time: cue.time,
+    text: translatedMap.get(cue.index) || cue.text,
+  }));
+  const srtText = renderSrt(translatedCues);
+
+  fs.mkdirSync(paths.outputDir, { recursive: true });
+  const fileName = `${projectId}_${safeLang}.srt`;
+  const targetPath = path.join(paths.outputDir, fileName);
+  const tempPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tempPath, srtText, 'utf8');
+  fs.renameSync(tempPath, targetPath);
+
+  return {
+    lang: safeLang,
+    fileName,
+    srtUrl: `/output/${encodeURIComponent(projectId)}/${encodeURIComponent(fileName)}?t=${Date.now()}`,
+    srtText,
+    cueCount: translatedCues.length,
+  };
+}
+
 /** 使用配置的文本大模型将中文旁白稿翻译为自然流畅的外语口播稿（en / ja） */
 export async function translateChineseNarration(paths, targetLang, { signal, onProgress } = {}) {
   const safeLang = normalizeDubLang(targetLang);
@@ -439,7 +564,7 @@ export async function translateChineseNarration(paths, targetLang, { signal, onP
     try { cfg = JSON.parse(fs.readFileSync(paths.promptConfigPath, 'utf8')); } catch {}
   }
   const llmOptions = {
-    model: cfg.translateModel || cfg.textModel || cfg.writerModel,
+    model: cfg.translateModel || cfg.textModel || cfg.selected_text_model || cfg.writerModel,
     apiKey: cfg.apiKey,
     baseUrl: cfg.baseUrl,
     maxTokens: 4096,

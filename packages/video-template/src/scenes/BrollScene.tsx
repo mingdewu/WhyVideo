@@ -10,6 +10,7 @@ import {
 } from "remotion";
 import { TimelineTrackProp } from "../types";
 import { MissingAssetScene } from "./MissingAssetScene";
+import { PhotoMotionScene } from "./PhotoMotionScene";
 
 export const BrollScene: React.FC<{ track: TimelineTrackProp }> = ({
   track,
@@ -19,6 +20,13 @@ export const BrollScene: React.FC<{ track: TimelineTrackProp }> = ({
 
   if (!track.approved_asset) {
     return <MissingAssetScene track={track} />;
+  }
+
+  if (
+    track.approved_asset.type === "image" ||
+    /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(track.approved_asset.src || "")
+  ) {
+    return <PhotoMotionScene track={track} />;
   }
 
   const modifiers = track.media_modifiers;

@@ -170,20 +170,18 @@ function updatePublishLanguageUi(lang = publishActiveLang) {
   if (zhRow) zhRow.classList.toggle('hidden', lang !== 'zh');
   const zhCaptionBar = document.getElementById('publishZhCaptionBar');
   if (zhCaptionBar) zhCaptionBar.classList.toggle('hidden', lang !== 'zh');
+  const foreignCaptionBar = document.getElementById('publishForeignCaptionBar');
+  if (foreignCaptionBar) foreignCaptionBar.classList.toggle('hidden', lang === 'zh');
+  const translateSrtBtn = document.getElementById('publishTranslateSrtBtn');
+  if (translateSrtBtn && !translateSrtBtn.disabled) {
+    translateSrtBtn.textContent = lang === 'ja' ? '🌐 一键翻译中文字幕 → 日语字幕 (.srt)' : '🌐 一键翻译中文字幕 → 英语字幕 (.srt)';
+  }
+  const srtStatusEl = document.getElementById('publishCaptionTranslateStatus');
+  if (srtStatusEl) srtStatusEl.textContent = '';
   const dubBox = document.getElementById('publishForeignDubBox');
   if (dubBox) dubBox.classList.toggle('hidden', lang === 'zh');
-  const dubScriptEl = document.getElementById('englishDubScript');
-  if (dubScriptEl) dubScriptEl.classList.toggle('hidden', lang === 'zh');
-  const genBtn = document.getElementById('englishDubGenerateBtn');
-  if (genBtn && !genBtn.disabled) {
-    genBtn.textContent = lang === 'ja' ? '🎙️ 一键翻译并生成日语配音 + 字幕' : '🎙️ 一键翻译并生成英语配音 + 字幕';
-  }
-  const dubTitle = document.getElementById('publishForeignDubTitle');
-  if (dubTitle) {
-    dubTitle.textContent = lang === 'ja'
-      ? '一键自动完成：大模型翻译中文终稿 → 本地 Voicebox（或 ElevenLabs）日语配音 → 本地 Whisper 同步字幕。'
-      : '一键自动完成：大模型翻译中文终稿 → 本地 Voicebox（或 ElevenLabs）英语配音 → 本地 Whisper 同步字幕。';
-  }
+  const dubLangBadge = document.getElementById('publishForeignDubLangBadge');
+  if (dubLangBadge) dubLangBadge.textContent = meta.label;
 }
 function showPublishCoverPreview(url, { isBlob = false, downloadName = 'cover.jpg' } = {}) {
   const preview = document.getElementById('publishCoverPreview');
@@ -539,6 +537,20 @@ document.getElementById('publishCaptionFile').addEventListener('change', async f
     publishLangCaptions[lang] = text;
     refreshYoutubeBundleSummary();
     showToast('已载入本地 SRT 字幕，可编辑、下载或在上传 YouTube 时一并提交');
+  }
+});
+document.getElementById('publishForeignCaptionFile')?.addEventListener?.('change', async function() {
+  const file = this.files[0]; if (!file) return;
+  const project = activeProjectId;
+  const lang = publishActiveLang;
+  if (lang === 'zh') return;
+  const captionRequest = ++publishCaptionRequest;
+  const text = await file.text();
+  if (project === activeProjectId && captionRequest === publishCaptionRequest && lang === publishActiveLang) {
+    document.getElementById('publishCaptions').value = text;
+    publishLangCaptions[lang] = text;
+    refreshYoutubeBundleSummary();
+    await savePublishCurrentSrt();
   }
 });
 for (const fieldId of ['publishTitle', 'publishDescription', 'publishTags', 'publishCoverKeywords']) {
@@ -1200,6 +1212,100 @@ async function savePublishPrompt(reset) { return await savePublishAiSettings(res
 
 let englishDubPollTimer = null;
 let englishDubCurrentFileNames = { audio: '', srt: '' };
+let producerForeignDubLang = 'en';
+let producerForeignDubRequest = 0;
+
+async function parseJsonResponseSafely(res) {
+  const raw = await res.text();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error(raw.slice(0, 120) || ('HTTP ' + res.status));
+  }
+}
+
+function updateProducerForeignDubLangUi(lang = producerForeignDubLang) {
+  const targetLang = lang === 'ja' ? 'ja' : 'en';
+  const enTab = document.getElementById('producerDubLangTabEn');
+  const jaTab = document.getElementById('producerDubLangTabJa');
+  const activeCls = 'px-3.5 py-1.5 rounded-lg text-xs font-bold bg-action text-ink-inverse transition cursor-pointer';
+  const idleCls = 'px-3.5 py-1.5 rounded-lg text-xs font-semibold text-ink hover:bg-surface transition cursor-pointer';
+  if (enTab) enTab.className = targetLang === 'en' ? activeCls : idleCls;
+  if (jaTab) jaTab.className = targetLang === 'ja' ? activeCls : idleCls;
+  const hint = document.getElementById('producerDubLangHint');
+  if (hint) hint.textContent = targetLang === 'ja' ? '当前目标：日语 (日本語)' : '当前目标：英语 (English)';
+  const genBtn = document.getElementById('englishDubGenerateBtn');
+  if (genBtn && !genBtn.disabled) {
+    genBtn.textContent = targetLang === 'ja' ? '🎙️ 生成日语配音' : '🎙️ 生成英语配音';
+  }
+}
+
+async function openProducerForeignDubModal(lang) {
+  const modal = document.getElementById('producerForeignDubModal');
+  if (!modal) return;
+  if (lang === 'en' || lang === 'ja') {
+    producerForeignDubLang = lang;
+  }
+  updateProducerForeignDubLangUi(producerForeignDubLang);
+  modal.classList.remove('hidden');
+  const reqId = ++producerForeignDubRequest;
+  await loadProducerForeignDubState(activeProjectId, producerForeignDubLang, reqId);
+}
+
+function closeProducerForeignDubModal() {
+  const modal = document.getElementById('producerForeignDubModal');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function switchProducerForeignDubLang(lang) {
+  const targetLang = lang === 'ja' ? 'ja' : 'en';
+  producerForeignDubLang = targetLang;
+  updateProducerForeignDubLangUi(targetLang);
+  const reqId = ++producerForeignDubRequest;
+  await loadProducerForeignDubState(activeProjectId, targetLang, reqId);
+}
+
+function openProducerForeignDubFromPublish() {
+  const targetLang = publishActiveLang === 'ja' ? 'ja' : 'en';
+  if (typeof switchWorkspaceTab === 'function') {
+    switchWorkspaceTab('producer');
+  }
+  void openProducerForeignDubModal(targetLang);
+}
+
+async function loadProducerForeignDubState(project, lang = producerForeignDubLang, reqId = ++producerForeignDubRequest) {
+  stopEnglishDubPolling();
+  onEnglishDubEngineChange();
+  const targetLang = lang === 'ja' ? 'ja' : 'en';
+  const scriptFileEl = document.getElementById('englishDubScriptFile');
+  if (scriptFileEl) scriptFileEl.value = '';
+  void loadEnglishDubVoiceboxProfiles(false, targetLang);
+  setEnglishDubStatus('正在读取' + (targetLang === 'ja' ? '日语' : '英语') + '配音状态…');
+  try {
+    const langQuery = targetLang === 'ja' ? '&lang=ja' : '';
+    const res = await fetch('/api/publish/english-dub?project=' + encodeURIComponent(project) + langQuery, { cache: 'no-store' });
+    const data = await parseJsonResponseSafely(res);
+    if (!res.ok) throw new Error(data?.error || '读取配音状态失败');
+    if (project !== activeProjectId || reqId !== producerForeignDubRequest) return;
+    applyEnglishDubArtifacts(data, { updateScript: true, syncToCaptions: false });
+    if (data.job) {
+      applyEnglishDubJobStatus(data.job, targetLang);
+      if (['preparing', 'translating', 'generating', 'transcribing'].includes(data.job.status)) {
+        pollEnglishDubStatus(project, targetLang);
+      }
+    } else if (data.audioUrl) {
+      const durText = data.durationSec ? '（时长 ' + data.durationSec + 's）' : '';
+      setEnglishDubStatus('✅ 已载入本工程' + (targetLang === 'ja' ? '日语' : '英语') + '配音音频' + durText + '。', { tone: 'success' });
+    } else {
+      setEnglishDubStatus('点击上方按钮，自动基于中文终稿翻译为' + (targetLang === 'ja' ? '日语' : '英语') + '并生成独立配音音轨。');
+    }
+  } catch (err) {
+    if (project === activeProjectId && reqId === producerForeignDubRequest) {
+      setEnglishDubStatus('读取配音状态失败：' + err.message, { tone: 'error' });
+    }
+  }
+}
 
 function stopEnglishDubPolling() {
   if (englishDubPollTimer) {
@@ -1213,7 +1319,15 @@ function setEnglishDubStatus(message, { tone = 'muted' } = {}) {
   if (!el) return;
   const toneClass = tone === 'error' ? 'text-danger' : tone === 'success' ? 'text-ok' : 'text-ink-muted';
   el.textContent = message;
-  el.className = 'text-sm ' + toneClass;
+  el.className = 'text-xs ' + toneClass;
+}
+
+function setPublishForeignDubStatus(message, { tone = 'muted' } = {}) {
+  const el = document.getElementById('publishForeignDubStatus');
+  if (!el) return;
+  const toneClass = tone === 'error' ? 'text-danger' : tone === 'success' ? 'text-ok' : 'text-ink-muted';
+  el.textContent = message;
+  el.className = 'text-xs ' + toneClass;
 }
 
 function populatePublishElevenlabsSelect(voices = []) {
@@ -1315,7 +1429,7 @@ function onEnglishDubEngineChange() {
   }
 }
 
-async function loadEnglishDubVoiceboxProfiles(forceToast = false) {
+async function loadEnglishDubVoiceboxProfiles(forceToast = false, lang = producerForeignDubLang) {
   const sel = document.getElementById('englishDubVoiceboxProfile');
   if (!sel) return;
   try {
@@ -1324,7 +1438,8 @@ async function loadEnglishDubVoiceboxProfiles(forceToast = false) {
     if (!res.ok || !data?.ok) throw new Error(data?.error || '获取 Voicebox 音色失败');
     const prev = sel.value;
     const profiles = Array.isArray(data.profiles) ? data.profiles : [];
-    const optionsHtml = ['<option value="">自动选择英文音色</option>'];
+    const targetPrefix = lang === 'ja' ? 'ja' : 'en';
+    const optionsHtml = [`<option value="">自动选择${targetPrefix === 'ja' ? '日语' : '英语'}音色</option>`];
     for (const p of profiles) {
       const langTag = p.language ? ' [' + p.language + ']' : '';
       const safeId = String(p.id || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1335,7 +1450,6 @@ async function loadEnglishDubVoiceboxProfiles(forceToast = false) {
     if (prev && profiles.some((p) => p.id === prev)) {
       sel.value = prev;
     } else {
-      const targetPrefix = publishActiveLang === 'ja' ? 'ja' : 'en';
       const matchedProfile = profiles.find((p) => new RegExp('^' + targetPrefix, 'i').test(String(p.language || '')));
       if (matchedProfile) sel.value = matchedProfile.id;
     }
@@ -1372,31 +1486,39 @@ function applyEnglishDubArtifacts(data, { updateScript = true, syncToCaptions = 
   if (updateScript && scriptEl) {
     scriptEl.value = data.scriptText || '';
   }
-  const audioEl = document.getElementById('englishDubAudio');
-  const audioDlEl = document.getElementById('englishDubAudioDownload');
   englishDubCurrentFileNames.audio = data.audioFileName || '';
   englishDubCurrentFileNames.srt = data.srtFileName || '';
-  if (data.audioUrl) {
-    if (audioEl) {
-      audioEl.src = data.audioUrl;
-      audioEl.classList.remove('hidden');
-    }
-    if (audioDlEl) {
-      audioDlEl.href = data.audioUrl;
-      audioDlEl.download = data.audioFileName || (activeProjectId + '_' + (data.lang || publishActiveLang) + '.mp3');
-      audioDlEl.classList.remove('hidden');
-    }
-  } else {
-    if (audioEl) {
-      audioEl.removeAttribute?.('src');
-      audioEl.load?.();
-      audioEl.classList.add('hidden');
-    }
-    if (audioDlEl) {
-      audioDlEl.removeAttribute?.('href');
-      audioDlEl.classList.add('hidden');
+
+  const audioTargets = [
+    { audioId: 'englishDubAudio', dlId: 'englishDubAudioDownload' },
+    { audioId: 'publishForeignDubAudio', dlId: 'publishForeignDubDownload' },
+  ];
+  for (const { audioId, dlId } of audioTargets) {
+    const audioEl = document.getElementById(audioId);
+    const audioDlEl = document.getElementById(dlId);
+    if (data.audioUrl) {
+      if (audioEl) {
+        audioEl.src = data.audioUrl;
+        audioEl.classList.remove('hidden');
+      }
+      if (audioDlEl) {
+        audioDlEl.href = data.audioUrl;
+        audioDlEl.download = data.audioFileName || (activeProjectId + '_' + (data.lang || producerForeignDubLang) + '.mp3');
+        audioDlEl.classList.remove('hidden');
+      }
+    } else {
+      if (audioEl) {
+        audioEl.removeAttribute?.('src');
+        audioEl.load?.();
+        audioEl.classList.add('hidden');
+      }
+      if (audioDlEl) {
+        audioDlEl.removeAttribute?.('href');
+        audioDlEl.classList.add('hidden');
+      }
     }
   }
+
   const srtEl = document.getElementById('englishDubSrt');
   if (srtEl && typeof data.srtText === 'string') {
     srtEl.value = data.srtText;
@@ -1412,14 +1534,15 @@ function applyEnglishDubArtifacts(data, { updateScript = true, syncToCaptions = 
   refreshYoutubeBundleSummary();
 }
 
-function applyEnglishDubJobStatus(job) {
+function applyEnglishDubJobStatus(job, lang = producerForeignDubLang) {
   const genBtn = document.getElementById('englishDubGenerateBtn');
   const cancelBtn = document.getElementById('englishDubCancelBtn');
+  const targetLang = job?.lang || lang || producerForeignDubLang;
   const status = job?.status || 'idle';
   const busy = ['preparing', 'translating', 'generating', 'transcribing'].includes(status);
-  const idleBtnText = publishActiveLang === 'ja'
-    ? '🎙️ 一键翻译并生成日语配音 + 字幕'
-    : '🎙️ 一键翻译并生成英语配音 + 字幕';
+  const idleBtnText = targetLang === 'ja'
+    ? '🎙️ 生成日语配音'
+    : '🎙️ 生成英语配音';
   if (genBtn) {
     genBtn.disabled = busy;
     genBtn.textContent = busy ? '⏳ 正在处理…' : idleBtnText;
@@ -1428,10 +1551,10 @@ function applyEnglishDubJobStatus(job) {
     cancelBtn.classList.toggle('hidden', !busy);
   }
   if (busy) {
-    setEnglishDubStatus(job.progressText || '正在后台翻译并生成配音与字幕…');
+    setEnglishDubStatus(job.progressText || '正在后台翻译并生成配音…');
   } else if (status === 'completed') {
     const durText = job.durationSec ? '（时长 ' + job.durationSec + 's）' : '';
-    setEnglishDubStatus('✅ ' + (job.progressText || '外语配音与同步字幕已生成') + durText, { tone: 'success' });
+    setEnglishDubStatus('✅ ' + (job.progressText || '外语配音已生成') + durText, { tone: 'success' });
   } else if (status === 'failed') {
     setEnglishDubStatus('❌ 生成失败：' + (job.error || '未知错误'), { tone: 'error' });
   } else if (status === 'cancelled') {
@@ -1439,28 +1562,32 @@ function applyEnglishDubJobStatus(job) {
   }
 }
 
-function pollEnglishDubStatus(project, lang = publishActiveLang) {
+function pollEnglishDubStatus(project, lang = producerForeignDubLang) {
   stopEnglishDubPolling();
   const targetLang = lang === 'ja' ? 'ja' : 'en';
   englishDubPollTimer = setInterval(async () => {
-    if (activeProjectId !== project || (publishActiveLang !== targetLang && publishActiveLang !== 'zh')) {
+    if (activeProjectId !== project) {
       stopEnglishDubPolling();
       return;
     }
     try {
       const res = await fetch('/api/publish/english-dub/status?project=' + encodeURIComponent(project) + '&lang=' + encodeURIComponent(targetLang), { cache: 'no-store' });
-      const data = await res.json();
+      const data = await parseJsonResponseSafely(res);
       if (activeProjectId !== project) return;
       const job = data?.job || null;
-      applyEnglishDubJobStatus(job);
+      applyEnglishDubJobStatus(job, targetLang);
       const status = job?.status || 'idle';
       if (!['preparing', 'translating', 'generating', 'transcribing'].includes(status)) {
         stopEnglishDubPolling();
         if (data?.artifacts) {
           applyEnglishDubArtifacts(data.artifacts, { updateScript: true, syncToCaptions: publishActiveLang === targetLang });
         }
+        if (publishActiveLang === targetLang && data?.artifacts?.audioUrl) {
+          const durText = data.artifacts.durationSec ? '（时长 ' + data.artifacts.durationSec + 's）' : '';
+          setPublishForeignDubStatus('✅ 已载入' + (targetLang === 'ja' ? '日语' : '英语') + '配音音轨' + durText + '，可直接试听或下载。', { tone: 'success' });
+        }
         if (status === 'completed' && typeof showToast === 'function') {
-          showToast((targetLang === 'ja' ? '日语' : '英语') + '配音与同步字幕 (SRT) 已生成');
+          showToast((targetLang === 'ja' ? '日语' : '英语') + '配音音轨已生成');
         }
       }
     } catch {}
@@ -1468,41 +1595,34 @@ function pollEnglishDubStatus(project, lang = publishActiveLang) {
 }
 
 async function loadEnglishDubState(project, request, lang = 'en', { hydrateOnly = false } = {}) {
-  stopEnglishDubPolling();
-  onEnglishDubEngineChange();
   const targetLang = lang === 'ja' ? 'ja' : 'en';
-  const scriptFileEl = document.getElementById('englishDubScriptFile');
-  if (scriptFileEl) scriptFileEl.value = '';
-  void loadEnglishDubVoiceboxProfiles(false);
   try {
     const langQuery = targetLang === 'ja' ? '&lang=ja' : '';
     const res = await fetch('/api/publish/english-dub?project=' + encodeURIComponent(project) + langQuery, { cache: 'no-store' });
-    const data = await res.json();
+    const data = await parseJsonResponseSafely(res);
     if (!res.ok) throw new Error(data?.error || '读取配音状态失败');
     if (project !== activeProjectId || request !== publishRequest) return;
     applyEnglishDubArtifacts(data, { updateScript: !hydrateOnly, syncToCaptions: !hydrateOnly && publishActiveLang === targetLang });
     if (hydrateOnly) return;
-    if (data.job) {
-      applyEnglishDubJobStatus(data.job);
-      if (['preparing', 'translating', 'generating', 'transcribing'].includes(data.job.status)) {
-        pollEnglishDubStatus(project, targetLang);
-      }
-    } else if (data.audioUrl && data.srtUrl) {
+    const langLabel = targetLang === 'ja' ? '日语' : '英语';
+    if (data.job && ['preparing', 'translating', 'generating', 'transcribing'].includes(data.job.status)) {
+      setPublishForeignDubStatus('⏳ 正在视觉分镜台后台生成' + langLabel + '配音：' + (data.job.progressText || '处理中…'));
+    } else if (data.audioUrl) {
       const durText = data.durationSec ? '（时长 ' + data.durationSec + 's）' : '';
-      setEnglishDubStatus('已载入本工程' + (targetLang === 'ja' ? '日语' : '英语') + '音频与同步 SRT' + durText + '。', { tone: 'success' });
+      setPublishForeignDubStatus('✅ 已载入本工程' + langLabel + '配音音轨' + durText + '，可直接试听或下载。', { tone: 'success' });
     } else {
-      setEnglishDubStatus('点击上方按钮，自动将中文终稿翻译为' + (targetLang === 'ja' ? '日语' : '英语') + '并生成本地配音与同步 SRT。');
+      setPublishForeignDubStatus('尚未生成' + langLabel + '配音。如需要外语配音音轨，请点击右上角「前往分镜台生成 / 管理」。');
     }
   } catch (err) {
     if (!hydrateOnly && project === activeProjectId && request === publishRequest) {
-      setEnglishDubStatus('读取配音状态失败：' + err.message, { tone: 'error' });
+      setPublishForeignDubStatus('读取配音状态失败：' + err.message, { tone: 'error' });
     }
   }
 }
 
 async function translateScriptForDub() {
   const project = activeProjectId;
-  const targetLang = publishActiveLang === 'ja' ? 'ja' : 'en';
+  const targetLang = producerForeignDubLang === 'ja' ? 'ja' : 'en';
   const langLabel = targetLang === 'ja' ? '日语' : '英语';
   setEnglishDubStatus('正在从中文终稿按段落翻译' + langLabel + '旁白稿，请稍候…');
   try {
@@ -1511,7 +1631,7 @@ async function translateScriptForDub() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ targetLang }),
     });
-    const data = await res.json();
+    const data = await parseJsonResponseSafely(res);
     if (!res.ok) throw new Error(data?.error || '翻译旁白稿失败');
     if (project !== activeProjectId) return;
     const scriptEl = document.getElementById('englishDubScript');
@@ -1525,9 +1645,71 @@ async function translateScriptForDub() {
   }
 }
 
+async function translatePublishSrt(explicitLang) {
+  const project = activeProjectId;
+  const targetLang = explicitLang === 'ja' || explicitLang === 'en'
+    ? explicitLang
+    : (publishActiveLang === 'ja' ? 'ja' : 'en');
+  const langLabel = targetLang === 'ja' ? '日语' : '英语';
+  if (publishActiveLang !== targetLang) {
+    await switchPublishLanguage(targetLang);
+  }
+  const btn = document.getElementById('publishTranslateSrtBtn');
+  const statusEl = document.getElementById('publishCaptionTranslateStatus');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = `⏳ 正在翻译${langLabel}字幕…`;
+  }
+  if (statusEl) {
+    statusEl.className = 'text-xs text-ink-muted';
+    statusEl.textContent = `⏳ 正在按中文字幕时间轴翻译为${langLabel}字幕 (.srt)，请稍候…`;
+  }
+  try {
+    const sourceSrt = (publishLangCaptions.zh || '').trim();
+    const res = await fetch('/api/publish/translate-srt?project=' + encodeURIComponent(project), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetLang, ...(sourceSrt ? { sourceSrt } : {}) }),
+    });
+    const data = await parseJsonResponseSafely(res);
+    if (!res.ok) throw new Error(data?.error || '翻译字幕失败');
+    if (project !== activeProjectId) return;
+
+    publishLangCaptions[targetLang] = data.srtText || '';
+    englishDubCurrentFileNames.srt = data.fileName || (project + '_' + targetLang + '.srt');
+    if (publishActiveLang === targetLang) {
+      const captionsEl = document.getElementById('publishCaptions');
+      if (captionsEl) captionsEl.value = data.srtText || '';
+      const summaryEl = document.getElementById('publishCaptionSummary');
+      if (summaryEl) summaryEl.textContent = `已加载${langLabel}字幕（${data.cueCount || 0} 条）`;
+      const detailsEl = document.getElementById('publishSrtDetails');
+      if (detailsEl) detailsEl.open = true;
+    }
+    if (statusEl) {
+      statusEl.className = 'text-xs text-ok';
+      statusEl.textContent = `✅ 已生成${langLabel}字幕（共 ${data.cueCount || 0} 条，时间轴与中文字幕完全同步），已保存至 output/${englishDubCurrentFileNames.srt}`;
+    }
+    refreshYoutubeBundleSummary();
+    if (typeof showToast === 'function') showToast(`✅ 已翻译并保存${langLabel}字幕 (.srt)`);
+  } catch (err) {
+    if (project === activeProjectId && statusEl) {
+      statusEl.className = 'text-xs text-danger';
+      statusEl.textContent = `翻译${langLabel}字幕失败：${err.message}`;
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = publishActiveLang === 'ja'
+        ? '🌐 一键翻译中文字幕 → 日语字幕 (.srt)'
+        : '🌐 一键翻译中文字幕 → 英语字幕 (.srt)';
+    }
+  }
+}
+
 async function startEnglishDubGenerate() {
   const project = activeProjectId;
-  const lang = publishActiveLang === 'ja' ? 'ja' : 'en';
+  const lang = producerForeignDubLang === 'ja' ? 'ja' : 'en';
+  const langLabel = lang === 'ja' ? '日语' : '英语';
   const text = (document.getElementById('englishDubScript')?.value || '').trim();
   const engine = document.getElementById('englishDubEngine')?.value || 'voicebox';
   const profileId = document.getElementById('englishDubVoiceboxProfile')?.value || '';
@@ -1541,17 +1723,17 @@ async function startEnglishDubGenerate() {
       return '';
     }
   })();
-  setEnglishDubStatus(text ? '⏳ 正在启动配音与字幕生成…' : '⏳ 正在启动：自动翻译中文终稿 → 配音 → Whisper 字幕…');
+  setEnglishDubStatus(text ? `⏳ 正在启动${langLabel}配音生成…` : `⏳ 正在启动：自动翻译中文终稿 → ${langLabel}配音…`);
   try {
     const res = await fetch('/api/publish/english-dub/generate?project=' + encodeURIComponent(project), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ lang, text, autoTranslate: !text, engine, profileId, voiceId, apiKey }),
     });
-    const data = await res.json();
+    const data = await parseJsonResponseSafely(res);
     if (!res.ok) throw new Error(data?.error || '启动生成任务失败');
     if (project !== activeProjectId) return;
-    applyEnglishDubJobStatus(data.job);
+    applyEnglishDubJobStatus(data.job, lang);
     pollEnglishDubStatus(project, lang);
   } catch (err) {
     if (project === activeProjectId) {
@@ -1562,7 +1744,7 @@ async function startEnglishDubGenerate() {
 
 async function cancelEnglishDubGenerate() {
   const project = activeProjectId;
-  const lang = publishActiveLang === 'ja' ? 'ja' : 'en';
+  const lang = producerForeignDubLang === 'ja' ? 'ja' : 'en';
   try {
     await fetch('/api/publish/english-dub/cancel?project=' + encodeURIComponent(project), {
       method: 'POST',
@@ -1576,9 +1758,13 @@ async function cancelEnglishDubGenerate() {
 async function savePublishCurrentSrt() {
   const project = activeProjectId;
   const lang = publishActiveLang === 'ja' ? 'ja' : 'en';
+  const statusEl = document.getElementById('publishCaptionTranslateStatus');
   const srt = (document.getElementById('publishCaptions')?.value || document.getElementById('englishDubSrt')?.value || '');
   if (!srt.trim()) {
-    setEnglishDubStatus('当前没有可保存的 SRT 内容。', { tone: 'error' });
+    if (statusEl) {
+      statusEl.className = 'text-xs text-danger';
+      statusEl.textContent = '当前没有可保存的 SRT 内容。';
+    }
     return;
   }
   try {
@@ -1587,15 +1773,19 @@ async function savePublishCurrentSrt() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ lang, srt }),
     });
-    const data = await res.json();
+    const data = await parseJsonResponseSafely(res);
     if (!res.ok) throw new Error(data?.error || '保存失败');
     if (project !== activeProjectId) return;
     englishDubCurrentFileNames.srt = data.fileName || (project + '_' + lang + '.srt');
-    setEnglishDubStatus('✅ 已保存 SRT 到工程 output/' + englishDubCurrentFileNames.srt, { tone: 'success' });
+    if (statusEl) {
+      statusEl.className = 'text-xs text-ok';
+      statusEl.textContent = '✅ 已保存 SRT 到工程 output/' + englishDubCurrentFileNames.srt;
+    }
     if (typeof showToast === 'function') showToast('已保存 ' + englishDubCurrentFileNames.srt);
   } catch (err) {
-    if (project === activeProjectId) {
-      setEnglishDubStatus('保存失败：' + err.message, { tone: 'error' });
+    if (project === activeProjectId && statusEl) {
+      statusEl.className = 'text-xs text-danger';
+      statusEl.textContent = '保存失败：' + err.message;
     }
   }
 }

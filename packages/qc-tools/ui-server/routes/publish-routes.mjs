@@ -10,6 +10,7 @@ import {
   normalizeDubLang,
   extractChineseSourceNarration,
   translateChineseNarration,
+  translateSrtFromChinese,
   getEnglishDubArtifacts,
   runEnglishDubJob,
   cancelEnglishDubJob,
@@ -183,6 +184,7 @@ export async function handlePublishRoutes(req, res, { url, pathname, paths, quer
     '/api/publish/copy',
     '/api/publish/translate-copy',
     '/api/publish/translate-script',
+    '/api/publish/translate-srt',
     '/api/publish/video',
     '/api/publish/cover',
     '/api/publish/generate-cover',
@@ -334,6 +336,14 @@ export async function handlePublishRoutes(req, res, { url, pathname, paths, quer
       if (!targetLang) return respond(400, { error: '请选择目标语言（en 或 ja）。' });
       const scriptText = await translateChineseNarration(paths, targetLang);
       return respond(200, { ok: true, targetLang, scriptText });
+    }
+    if (pathname === '/api/publish/translate-srt' && req.method === 'POST') {
+      const body = await readBody(req);
+      const targetLang = body?.targetLang === 'ja' ? 'ja' : (body?.targetLang === 'en' ? 'en' : '');
+      if (!targetLang) return respond(400, { error: '请选择目标语言（en 或 ja）。' });
+      const sourceSrt = typeof body?.sourceSrt === 'string' ? body.sourceSrt : '';
+      const result = await translateSrtFromChinese(projectId, paths, targetLang, { sourceSrt });
+      return respond(200, { ok: true, ...result });
     }
     if (pathname === '/api/publish/english-dub' && req.method === 'GET') {
       const lang = normalizeDubLang(url?.searchParams?.get('lang'));

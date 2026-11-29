@@ -227,6 +227,27 @@ for (const scene of sceneManifest.scenes) {
     };
   }
 
+  const isImageAsset =
+    resolvedAsset?.type === "image" ||
+    /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(resolvedAsset?.src || "");
+  let effectiveVisualType = scene.visual_type || scene.scene_type;
+  let effectiveSceneType = scene.scene_type || scene.visual_type;
+  if (shouldInheritPrev && prevTrack?.visual_type) {
+    effectiveVisualType = prevTrack.visual_type;
+    effectiveSceneType = prevTrack.scene_type || prevTrack.visual_type;
+  }
+  if (isImageAsset && effectiveVisualType === "broll_video") {
+    effectiveVisualType = "photo_motion";
+    effectiveSceneType = "photo_motion";
+  } else if (
+    resolvedAsset?.type === "video" &&
+    !isImageAsset &&
+    effectiveVisualType === "photo_motion"
+  ) {
+    effectiveVisualType = "broll_video";
+    effectiveSceneType = "broll_video";
+  }
+
   timelineTracks.push({
     scene_id: scene.scene_id,
     chapter_ref: scene.chapter_ref || "section",
@@ -235,8 +256,8 @@ for (const scene of sceneManifest.scenes) {
     end_ms: scene.end_ms,
     from_frame,
     duration_in_frames,
-    visual_type: scene.visual_type || scene.scene_type,
-    scene_type: scene.scene_type || scene.visual_type,
+    visual_type: effectiveVisualType,
+    scene_type: effectiveSceneType,
     status: effectiveStatus,
     render_mode,
     narration_text: scene.narration_text,
