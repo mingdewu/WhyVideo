@@ -122,6 +122,7 @@
       const isWriter = tab === 'writer';
       const isPublish = tab === 'publish';
       document.getElementById('viewPublishContainer').classList.toggle('hidden', !isPublish);
+      document.body.classList.toggle('producer-compact-mode', isProducer);
       document.body.classList.toggle('writer-compact-mode', isWriter);
       document.getElementById('viewProducerContainer').classList.toggle('hidden', !isProducer);
       document.getElementById('viewWriterContainer').classList.toggle('hidden', !isWriter);

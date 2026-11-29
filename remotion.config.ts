@@ -16,13 +16,22 @@ const selectedId = process.env.PROJECT_ID || projectIds[0];
 if (selectedId && !/^[a-zA-Z0-9_-]+$/.test(selectedId)) {
   throw new Error("工程 ID 只能包含字母、数字、下划线和连字符");
 }
+const browserExecutable =
+  (process.env.REMOTION_BROWSER_EXECUTABLE || "").trim() ||
+  (process.platform === "darwin"
+    ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    : "");
+if (browserExecutable && fs.existsSync(browserExecutable)) {
+  Config.setBrowserExecutable(browserExecutable);
+}
+
 Config.setPublicDir(selectedId ? path.join(projectsRoot, selectedId, "public") : path.join(rootDir, "public"));
 Config.setVideoImageFormat("jpeg");
-Config.setJpegQuality(85);
-Config.setConcurrency(3);
+Config.setJpegQuality(80);
+Config.setConcurrency(6);
 Config.setHardwareAcceleration("if-possible");
 Config.setChromiumOpenGlRenderer("angle");
-Config.setX264Preset("veryfast");
+Config.setX264Preset("superfast");
 Config.setOffthreadVideoCacheSizeInBytes(1024 * 1024 * 1024);
 if (selectedId) {
   const outputDir = path.join(projectsRoot, selectedId, "output");

@@ -35,7 +35,7 @@ export function openAccountStore(directory = process.env.WHYVIDEO_AUTH_DIR || pa
   return {
     async createFirstSuperuser(username, password) {
       const name = typeof username === 'string' ? username.trim() : '';
-      if (!name || name.length > 128 || typeof password !== 'string' || password.length < 12 || password.length > 1024) throw new Error('账号信息无效');
+      if (!name || name.length > 128 || typeof password !== 'string' || password.length < 4 || password.length > 1024) throw new Error('账号信息无效');
       const salt = randomBytes(16);
       const hash = await scrypt(password, salt, 64);
       db.exec('BEGIN IMMEDIATE');
@@ -60,7 +60,7 @@ export function openAccountStore(directory = process.env.WHYVIDEO_AUTH_DIR || pa
       return result.changes > 0;
     },
     async resetPassword(id, password) {
-      if (typeof password !== 'string' || password.length < 12 || password.length > 1024) throw new Error('密码长度须为 12 至 1024 个字符');
+      if (typeof password !== 'string' || password.length < 4 || password.length > 1024) throw new Error('密码长度须为 4 至 1024 个字符');
       const salt = randomBytes(16);
       const hash = await scrypt(password, salt, 64);
       if (!db.prepare('UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?').run(salt, hash, id).changes) throw new Error('账号不存在');
@@ -99,8 +99,8 @@ export function openAccountStore(directory = process.env.WHYVIDEO_AUTH_DIR || pa
     async createUser(username, password, role = 'user') {
       const name = typeof username === 'string' ? username.trim() : '';
       if (!name || name.length > 128) throw new Error('用户名长度须为 1 至 128 个字符');
-      if (typeof password !== 'string' || password.length < 12 || password.length > 1024) {
-        throw new Error('密码长度须为 12 至 1024 个字符');
+      if (typeof password !== 'string' || password.length < 4 || password.length > 1024) {
+        throw new Error('密码长度须为 4 至 1024 个字符');
       }
       if (!['user', 'superuser'].includes(role)) throw new Error('无效的账号角色');
       const salt = randomBytes(16);

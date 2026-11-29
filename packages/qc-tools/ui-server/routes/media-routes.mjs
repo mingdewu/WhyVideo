@@ -5,6 +5,7 @@ import { spawnSync } from 'child_process';
 import { getPaths, readBody, normalizePromptConfig } from '../lib/config.mjs';
 import { syncTableToManifest, recompileProject } from '../lib/project-store.mjs';
 import { parseTimeRangeFromText, formatSecToMMSS, callLlmRemotionCompiler } from '../lib/scene-compiler.mjs';
+import { readImageDimensions } from '../../image-dimensions.mjs';
 import {
   syncLocalProjectAssets,
   extractLocalSmartPrompt,
@@ -436,6 +437,7 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       } catch (e) {}
     }
 
+    const imgDims = !isVideo ? readImageDimensions(diskPath) : null;
     const newAsset = {
       asset_id: newAssetId,
       path: relPath,
@@ -445,7 +447,8 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       media_type: isVideo ? 'video' : 'image',
       duration_seconds: isVideo ? probedDur : null,
       duration_sec: isVideo ? probedDur : null,
-      resolution: '1920x1080',
+      resolution: imgDims ? `${imgDims.width}x${imgDims.height}` : '1920x1080',
+      ...(imgDims ? { natural_width: imgDims.width, natural_height: imgDims.height } : {}),
       license_status: 'approved',
       source_url: `manual_upload://${safeFile}`,
       tags: ['人工上传', sceneId, fileName],

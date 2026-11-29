@@ -16,6 +16,15 @@
       method, headers: { 'X-Edit-Token': token },
     });
   }
+  function updateRevision(entry, response) {
+    const rev = response.headers.get('X-Project-Revision');
+    if (!rev) return;
+    const seq = Number(response.headers.get('X-Project-Revision-Seq') || 0);
+    if (!seq || seq >= (entry.revisionSeq || 0)) {
+      entry.revision = rev;
+      if (seq) entry.revisionSeq = seq;
+    }
+  }
   async function state(project) {
     if (!states.has(project)) {
       states.set(project, control(project, 'state', 'GET').then(async response => {
@@ -25,10 +34,10 @@
           const acq = await control(project, 'acquire');
           if (acq.ok) {
             const acqData = await acq.json().catch(() => ({}));
-            return { revision: acqData.revision || data.revision };
+            return { revision: acqData.revision || data.revision, revisionSeq: 0 };
           }
         }
-        return { revision: data.revision };
+        return { revision: data.revision, revisionSeq: 0 };
       }));
     }
     return states.get(project);
@@ -50,7 +59,7 @@
       readHeaders.set('X-Edit-Token', token);
       const response = await originalFetch(input, { ...options, headers: readHeaders });
       if (response.ok && ['/api/writer/data', '/api/workflow-data'].includes(url.pathname)) {
-        entry.revision = response.headers.get('X-Project-Revision') || entry.revision;
+        updateRevision(entry, response);
       }
       return response;
     }
@@ -58,7 +67,7 @@
     headers.set('X-Edit-Token', token);
     headers.set('X-Project-Revision', entry.revision);
     const response = await originalFetch(input, { ...options, headers });
-    if (response.ok) entry.revision = response.headers.get('X-Project-Revision') || entry.revision;
+    if (response.ok) updateRevision(entry, response);
     return response;
   };
   const currentUser = window.STUDIO_CURRENT_USER || {

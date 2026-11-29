@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -18,9 +19,20 @@ process.once('exit', () => {
   }
 });
 
-export const DEFAULT_RENDER_CONCURRENCY = 3;
+export function resolveBrowserExecutable() {
+  const envPath = String(process.env.REMOTION_BROWSER_EXECUTABLE || '').trim();
+  if (envPath && fs.existsSync(envPath)) return envPath;
+  if (process.platform === 'darwin') {
+    const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+    if (fs.existsSync(macChrome)) return macChrome;
+  }
+  return null;
+}
+
+const hasHighMemory = os.totalmem() >= 14 * 1024 * 1024 * 1024;
+export const DEFAULT_RENDER_CONCURRENCY = hasHighMemory ? 6 : 3;
 export const DEFAULT_CHUNK_FRAMES = 3600; // 30fps 下每段 2 分钟（3600 帧）
-export const DEFAULT_PARALLEL_CHUNKS = 1; // 8GB 内存下默认单路分段顺序渲染 × 3 并发，每段结束释放内存防止 OOM
+export const DEFAULT_PARALLEL_CHUNKS = hasHighMemory ? 2 : 1; // 16GB+ 默认 2 路分段并行（共 6 并发），8GB 保守单路顺序渲染防止 OOM
 
 export function projectRenderPaths(projectId) {
   const paths = getProjectPaths(projectId);
@@ -116,12 +128,17 @@ export function makeRenderCommand(projectId, {
     `--concurrency=${concurrency}`,
     `--scale=${preview ? 0.5 : 1}`,
     '--image-format=jpeg',
-    '--jpeg-quality=85',
+    '--jpeg-quality=80',
     '--hardware-acceleration=if-possible',
     '--gl=angle',
-    '--x264-preset=veryfast',
+    '--x264-preset=superfast',
     `--offthreadvideo-cache-size-in-bytes=${Math.max(64 * 1024 * 1024, Number(offthreadCacheBytes) || 1024 * 1024 * 1024)}`,
   ];
+
+  const browserExecutable = resolveBrowserExecutable();
+  if (browserExecutable) {
+    args.push(`--browser-executable=${browserExecutable}`);
+  }
 
   if (frameRange !== null && frameRange !== undefined) {
     const rangeStr = Array.isArray(frameRange)

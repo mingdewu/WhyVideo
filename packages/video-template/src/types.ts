@@ -13,6 +13,8 @@ export interface ApprovedAssetProp {
   src: string;
   type: "video" | "image" | "vector";
   resolution: string;
+  natural_width?: number;
+  natural_height?: number;
   duration_seconds: number | null;
   license_status: "approved" | "internal_placeholder";
   crop_mode: string;
@@ -63,6 +65,7 @@ export interface TimelineTrackProp {
   approved_asset: ApprovedAssetProp | null;
   // AI 智能指令驱动的特效与裁剪修饰 (Media & Animation Modifiers)
   media_modifiers?: {
+    fit_mode?: "auto" | "contain" | "cover";
     trim_start_sec?: number;
     trim_end_sec?: number;
     playback_rate?: number;

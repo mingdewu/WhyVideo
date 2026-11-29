@@ -69,14 +69,14 @@
   </script>
   <link rel="stylesheet" href="/studio/styles.css">
 </head>
-<body class="studio-page min-h-screen p-3 sm:p-5">
+<body class="studio-page producer-compact-mode min-h-screen p-3 sm:p-5">
   <div id="appRootShell" class="max-w-[1720px] mx-auto space-y-3">
 
     <!-- 顶部导航栏与工程选择 -->
-    <header id="appHeader" class="grid grid-cols-1 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] items-start gap-x-6 gap-y-2.5 pb-3 border-b border-line">
-      <div class="min-w-0 space-y-2.5">
-        <!-- 第一行：左上角品牌标牌 + 制作工程选择框 -->
-        <div class="flex flex-wrap items-center gap-2.5">
+    <header id="appHeader" class="flex flex-col gap-2 pb-2.5 border-b border-line">
+      <!-- 第一行：品牌标牌 + 制作工程选择框 + 右上角账号管理菜单 -->
+      <div class="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+        <div class="flex flex-wrap items-center gap-2.5 min-w-0">
           <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-action text-ink-inverse shrink-0">
             WhyVideo Studio
           </span>
@@ -92,8 +92,13 @@
           </div>
         </div>
 
-        <!-- 第二行：【文案创作台 / 视觉分镜台】导航切换胶囊 与 页面大标题 -->
-        <div class="flex flex-wrap sm:flex-nowrap items-center gap-3 pt-0.5 min-w-0">
+        <!-- 顶部最右上角统一账号、系统管理与编辑状态入口 -->
+        <div id="studioAccountMenuMount" class="relative z-50 ml-auto flex items-center justify-end shrink-0 empty:hidden"></div>
+      </div>
+
+      <!-- 第二行：工作台切换胶囊 + 页面标题 + 当前工作台快捷操作组 -->
+      <div class="flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-4 gap-y-2 min-w-0">
+        <div class="flex flex-wrap sm:flex-nowrap items-center gap-3 min-w-0">
           <div class="workspace-tabs inline-flex p-1 bg-subtle rounded-xl border border-line-strong shadow-inner shrink-0">
             <button id="navTabWriter" type="button" onclick="switchWorkspaceTab('writer')" class="px-3.5 py-1.5 text-xs font-black rounded-lg transition flex items-center gap-1.5 text-ink-muted hover:text-ink cursor-pointer">
               ✍️ 文案创作台 (Writer)
@@ -108,15 +113,8 @@
             视觉镜头工作台
           </h1>
         </div>
-      </div>
 
-      <!-- 右侧：顶部右上角账号菜单 + 工作台快捷动作组 -->
-      <div class="min-w-0 flex flex-col items-end gap-2 w-full">
-        <!-- 第一行（右）：右上角统一账号、系统管理与编辑状态入口 -->
-        <div id="studioAccountMenuMount" class="relative z-50 w-full flex justify-end empty:hidden"></div>
-
-        <!-- 第二行（右）：两种工作台共用固定高度的操作区，避免下方内容随按钮换行跳动 -->
-        <div class="min-h-[56px] w-full flex items-start justify-end">
+        <div class="min-w-0 flex items-center justify-end">
           <!-- 视觉分镜制作台快捷操作组 -->
           <div id="producerHeaderActions" class="w-full flex flex-wrap content-start justify-end items-center gap-2">
             <button type="button" id="producerPromptsModalBtn" onclick="openProducerPromptsModal()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-surface hover:bg-subtle text-ink border border-line-strong transition shadow-sm flex items-center gap-1.5 cursor-pointer" title="查看并全量自定义当前工程的视觉分镜台 AI 提示词模板（关键词、视频、实景图、卡片、口语剪辑）">

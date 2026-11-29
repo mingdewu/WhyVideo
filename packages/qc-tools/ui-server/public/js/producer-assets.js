@@ -486,7 +486,7 @@ function onFileDragOver(e, idx) {
       buttons.forEach((button) => { button.disabled = true; });
       if (btnEl) btnEl.textContent = '⏳ 下载中...';
 
-      const jobId = 'dl_' + Date.now() + '_' + idx;
+      const jobId = 'dl_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 6);
       const progWrap = document.getElementById('urlDownloadProgressWrap_' + idx);
       const progBar = document.getElementById('urlDownloadProgressBar_' + idx);
       const progText = document.getElementById('urlDownloadProgressText_' + idx);
@@ -536,23 +536,42 @@ function onFileDragOver(e, idx) {
         if (data.ok) {
           setProgUi(100, '下载并绑定完成！');
           if (window._pendingDownloadUrls) delete window._pendingDownloadUrls[idx];
-          manifestData = data.manifest;
-          assetIndexData = data.assetIndex;
-          const isCurrentRow = () => activeProjectId === projectId && manifestData?.scenes?.[idx]?.scene_id === scene.scene_id;
+          const liveIdx = Array.isArray(manifestData?.scenes)
+            ? manifestData.scenes.findIndex((s) => s.scene_id === scene.scene_id)
+            : -1;
+          const updatedScene = (data.manifest?.scenes || []).find((s) => s.scene_id === scene.scene_id);
+          if (liveIdx >= 0 && updatedScene) {
+            manifestData.scenes[liveIdx] = updatedScene;
+          } else if (data.manifest) {
+            manifestData = data.manifest;
+          }
+          if (Array.isArray(data.assetIndex?.assets)) {
+            if (!assetIndexData || !Array.isArray(assetIndexData.assets)) {
+              assetIndexData = data.assetIndex;
+            } else {
+              const byId = new Map(assetIndexData.assets.map((a) => [a.asset_id, a]));
+              for (const a of data.assetIndex.assets) {
+                byId.set(a.asset_id, a);
+              }
+              assetIndexData.assets = Array.from(byId.values());
+            }
+          }
+          const targetIdx = liveIdx >= 0 ? liveIdx : idx;
+          const isCurrentRow = () => activeProjectId === projectId && manifestData?.scenes?.[targetIdx]?.scene_id === scene.scene_id;
           if (isCurrentRow()) {
-            const freshRow = buildSceneRow(manifestData.scenes[idx], idx);
-            const newDropzone = freshRow.querySelector('#dropzone_' + idx);
-            const oldDropzone = document.getElementById('dropzone_' + idx);
+            const freshRow = buildSceneRow(manifestData.scenes[targetIdx], targetIdx);
+            const newDropzone = freshRow.querySelector('#dropzone_' + targetIdx);
+            const oldDropzone = document.getElementById('dropzone_' + targetIdx);
             if (newDropzone && oldDropzone) {
               oldDropzone.replaceWith(newDropzone);
               if (typeof observeLazySceneVideos === 'function') observeLazySceneVideos(newDropzone);
               updateCounters();
             } else {
-              rerenderSceneRow(idx);
+              rerenderSceneRow(targetIdx);
             }
-            const urlInp = document.getElementById('urlDownloadInput_' + idx);
+            const urlInp = document.getElementById('urlDownloadInput_' + targetIdx);
             if (urlInp) urlInp.value = '';
-            const inp = document.getElementById('aiIntentInput_' + idx);
+            const inp = document.getElementById('aiIntentInput_' + targetIdx);
             if (inp) {
               inp.value = '';
               inp.placeholder = '✅ 短视频已就绪！现在可输入口令对此片段加字幕/艺术字、调色或运镜...';

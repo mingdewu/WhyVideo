@@ -6,6 +6,7 @@ import { rootDir, getPaths } from './config.mjs';
 import { callOpenRouterText, extractJsonFromText } from './llm-gateway.mjs';
 import { renderProducerPrompt } from '../../producer-prompts.mjs';
 import { scenesText, sceneSpokenRanges, spokenIndex } from '../../narration-timing.mjs';
+import { readImageDimensions } from '../../image-dimensions.mjs';
 
 /**
  * 调用大模型为每个镜头从原文中挑出 1~2 个"画面最先要表现的具体词"。
@@ -138,6 +139,7 @@ export function syncLocalProjectAssets(projectId) {
       } catch (e) {
         continue;
       }
+      const imgDims = mediaType === 'image' ? readImageDimensions(fullPath) : null;
       const newAssetId = `${mediaType === 'video' ? 'AST-VID-' : 'AST-IMG-'}${String(assetIndex.assets.length + 1).padStart(3, '0')}`;
       assetIndex.assets.push({
         asset_id: newAssetId,
@@ -148,7 +150,8 @@ export function syncLocalProjectAssets(projectId) {
         media_type: mediaType,
         duration_seconds: mediaType === 'video' ? 10.0 : null,
         duration_sec: mediaType === 'video' ? 10.0 : null,
-        resolution: '1920x1080',
+        resolution: imgDims ? `${imgDims.width}x${imgDims.height}` : '1920x1080',
+        ...(imgDims ? { natural_width: imgDims.width, natural_height: imgDims.height } : {}),
         license_status: 'approved',
         source_url: `local_asset://${f}`,
         tags: ['本工程本地素材', projectId],

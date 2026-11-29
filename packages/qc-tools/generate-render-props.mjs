@@ -1,4 +1,5 @@
 import { continueMediaModifiers } from './media-continuity.mjs';
+import { readImageDimensions } from './image-dimensions.mjs';
 import fs from "node:fs";
 import path from "node:path";
 import { resolveProject } from "./project-paths.mjs";
@@ -123,11 +124,24 @@ for (const scene of sceneManifest.scenes) {
         ? "approved_media_asset"
         : "internal_placeholder_media_asset";
 
+    const imageDims =
+      assetEntry.type === "image"
+        ? readImageDimensions(path.join(publicDir, assetEntry.path))
+        : null;
+
     resolvedAsset = {
       asset_id: assetEntry.asset_id,
       src: assetEntry.path,
       type: assetEntry.type,
-      resolution: assetEntry.resolution,
+      resolution: imageDims
+        ? `${imageDims.width}x${imageDims.height}`
+        : assetEntry.resolution,
+      ...(imageDims
+        ? {
+            natural_width: imageDims.width,
+            natural_height: imageDims.height,
+          }
+        : {}),
       duration_seconds: assetEntry.duration_seconds,
       license_status: assetEntry.license_status,
       crop_mode: scene.crop_and_usage?.crop_mode || "full_frame_slow_push",

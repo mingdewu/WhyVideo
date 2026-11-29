@@ -799,9 +799,9 @@ test('render-project plans chunks cleanly, builds hardware-accelerated commands,
       outputPath: path.join(tmpPaths.outputDir, 'chunk_0.mp4'),
     });
     assert.ok(cmd.args.includes('--image-format=jpeg'));
-    assert.ok(cmd.args.includes('--jpeg-quality=85'));
+    assert.ok(cmd.args.includes('--jpeg-quality=80'));
     assert.ok(cmd.args.includes('--hardware-acceleration=if-possible'));
-    assert.ok(cmd.args.includes('--x264-preset=veryfast'));
+    assert.ok(cmd.args.includes('--x264-preset=superfast'));
     assert.ok(cmd.args.includes('--frames=0-3599'));
     assert.ok(cmd.args.includes('--for-seamless-aac-concatenation'));
   } finally {

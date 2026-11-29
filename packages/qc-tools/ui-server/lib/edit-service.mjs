@@ -6,8 +6,12 @@ import { getPaths, readBody, renderJobs, voiceJobs, alignJobs, bgmAiJobs } from 
 const leases = new Map();
 const requests = new Map();
 const lifetime = 90000;
-function isBusy(lease, project) {
+function isExclusiveBusy(lease, project) {
   return Boolean(lease?.busy || ['preparing', 'rendering'].includes(renderJobs.get(project)?.status) || ['queued', 'generating'].includes(voiceJobs.get(project)?.status) || alignJobs.get(project) || ['running', 'generating'].includes(bgmAiJobs.get(project)?.status));
+}
+
+function isBusy(lease, project) {
+  return isExclusiveBusy(lease, project) || Boolean((lease?.activeDownloads || 0) > 0);
 }
 
 export function projectRevision(projectId) {
@@ -147,13 +151,27 @@ export async function protectProjectWrite(req, res, url, fallbackProject) {
     if (store.getProjectOwner(project) !== req.user.id) store.setProjectDelegate(project, req.user.id, Date.now() + lifetime);
   }
   const cancelling = url.pathname === '/api/voicebox/cancel';
-  if (!cancelling && (isBusy(lease, project) || req.headers['x-project-revision'] !== projectRevision(project))) {
-    reply(res, 409, { error: '工程内容已经更新或操作仍在执行。当前输入已保留，请刷新后核对再保存' }); return true;
+  const concurrentDownload = url.pathname === '/api/download-url-asset';
+  if (concurrentDownload) {
+    if (isExclusiveBusy(lease, project)) {
+      reply(res, 409, { error: '工程内容已经更新或操作仍在执行。当前输入已保留，请刷新后核对再保存' }); return true;
+    }
+    lease.activeDownloads = (lease.activeDownloads || 0) + 1;
+  } else {
+    if (!cancelling && (isExclusiveBusy(lease, project) || req.headers['x-project-revision'] !== projectRevision(project))) {
+      reply(res, 409, { error: '工程内容已经更新或操作仍在执行。当前输入已保留，请刷新后核对再保存' }); return true;
+    }
+    lease.busy = true;
   }
-  lease.busy = true;
   lease.expiresAt = Date.now() + lifetime;
   let completed = false;
-  const finish = () => { if (completed) return; completed = true; lease.busy = false; lease.expiresAt = Date.now() + lifetime; };
+  const finish = () => {
+    if (completed) return;
+    completed = true;
+    if (concurrentDownload) lease.activeDownloads = Math.max(0, (lease.activeDownloads || 0) - 1);
+    else lease.busy = false;
+    lease.expiresAt = Date.now() + lifetime;
+  };
   res.once('finish', finish);
   req.finishProjectWrite = finish;
   // A disconnected client cannot hand off while its server operation is still running.

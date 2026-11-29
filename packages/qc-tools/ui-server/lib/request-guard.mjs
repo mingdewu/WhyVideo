@@ -185,12 +185,15 @@ export function injectSharedServiceCredentials(req, url, pathname, body, shared,
   }
 }
 
+let revisionSeq = 0;
+
 /** Attach `X-Project-Revision` header to authenticated API responses. */
 export function attachRevisionHeader(req, res, pathname, queryProject) {
   if (!req.user || !pathname.startsWith('/api/')) return;
   const writeHead = res.writeHead.bind(res);
   res.writeHead = (...args) => {
     res.setHeader('X-Project-Revision', projectRevision(req.bodyJson?.projectId || queryProject));
+    res.setHeader('X-Project-Revision-Seq', String(++revisionSeq));
     return writeHead(...args);
   };
 }
