@@ -761,10 +761,19 @@ test('publish ai-settings persists translateModel, publishCoverModel, and custom
 
 test('render-project plans chunks cleanly, builds hardware-accelerated commands, and builds lossless concat args', async () => {
   const {
+    DEFAULT_PARALLEL_CHUNKS,
     planRenderFrameChunks,
     makeConcatFfmpegArgs,
     makeRenderCommand,
+    isRetryableRenderDiagnostic,
+    computeRenderCacheKey,
   } = await import('../packages/qc-tools/render-project.mjs');
+
+  assert.equal(DEFAULT_PARALLEL_CHUNKS, 1);
+  assert.equal(isRetryableRenderDiagnostic('remotion::opened_stream::OpenedStream::get_frame\nstd::io::error::Error'), true);
+  assert.equal(isRetryableRenderDiagnostic('at node_modules/remotion/dist/cjs/video/OffthreadVideoForRendering.js:131'), true);
+  assert.equal(isRetryableRenderDiagnostic('Visited http://localhost:3000 but got no response'), true);
+  assert.equal(isRetryableRenderDiagnostic('SyntaxError: Unexpected token'), false);
 
   assert.deepEqual(planRenderFrameChunks(1800, 3600), [{ index: 0, startFrame: 0, endFrame: 1799 }]);
   assert.deepEqual(planRenderFrameChunks(7350, 3600), [
@@ -804,6 +813,12 @@ test('render-project plans chunks cleanly, builds hardware-accelerated commands,
     assert.ok(cmd.args.includes('--x264-preset=superfast'));
     assert.ok(cmd.args.includes('--frames=0-3599'));
     assert.ok(cmd.args.includes('--for-seamless-aac-concatenation'));
+
+    const key1 = computeRenderCacheKey(tmpPaths.propsPath, { preview: false, chunkFrames: 3600, totalFrames: 9000 });
+    const key2 = computeRenderCacheKey(tmpPaths.propsPath, { preview: false, chunkFrames: 3600, totalFrames: 9000 });
+    const keyPreview = computeRenderCacheKey(tmpPaths.propsPath, { preview: true, chunkFrames: 3600, totalFrames: 9000 });
+    assert.equal(key1, key2);
+    assert.notEqual(key1, keyPreview);
   } finally {
     fs.rmSync(tmpPaths.projectDir, { recursive: true, force: true });
   }

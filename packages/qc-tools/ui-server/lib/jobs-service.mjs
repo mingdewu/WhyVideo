@@ -21,7 +21,22 @@ import {
 
 export async function runProjectRenderJob(job) {
   const curPaths = getPaths(job.projectId);
-  const appendLog = (chunk) => { job.log = (job.log + chunk).slice(-4000); };
+  fs.mkdirSync(curPaths.outputDir, { recursive: true });
+  const renderLogPath = path.join(curPaths.outputDir, 'render.log');
+  try {
+    fs.writeFileSync(
+      renderLogPath,
+      `[${job.startedAt || new Date().toISOString()}] 开始渲染工程 ${job.projectId} (preview=${Boolean(job.preview)}, burnCaptions=${Boolean(job.burnCaptions)})\n`,
+      'utf8'
+    );
+  } catch {}
+  const appendLog = (chunk) => {
+    const text = String(chunk || '');
+    job.log = (job.log + text).slice(-4000);
+    if (text) {
+      try { fs.appendFileSync(renderLogPath, text, 'utf8'); } catch {}
+    }
+  };
   try {
     if (!fs.existsSync(curPaths.manifestPath)) throw new Error('工程缺少镜头清单，无法渲染');
     const manifest = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
@@ -54,6 +69,7 @@ export async function runProjectRenderJob(job) {
     const output = await renderProject(job.projectId, {
       preview: job.preview,
       concurrency: job.concurrency,
+      logToFile: false,
       onOutput: appendLog,
       onProgress: (prog) => {
         job.progress = prog;
@@ -64,6 +80,7 @@ export async function runProjectRenderJob(job) {
   } catch (error) {
     job.status = 'failed';
     job.error = error.message;
+    appendLog(`\n❌ [${new Date().toISOString()}] 渲染失败: ${error.stack || error.message}\n`);
   } finally {
     job.finishedAt = new Date().toISOString();
   }

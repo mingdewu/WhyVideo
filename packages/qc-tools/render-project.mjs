@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { getProjectPaths } from './project-paths.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -32,7 +32,25 @@ export function resolveBrowserExecutable() {
 const hasHighMemory = os.totalmem() >= 14 * 1024 * 1024 * 1024;
 export const DEFAULT_RENDER_CONCURRENCY = hasHighMemory ? 6 : 3;
 export const DEFAULT_CHUNK_FRAMES = 3600; // 30fps 下每段 2 分钟（3600 帧）
-export const DEFAULT_PARALLEL_CHUNKS = hasHighMemory ? 2 : 1; // 16GB+ 默认 2 路分段并行（共 6 并发），8GB 保守单路顺序渲染防止 OOM
+export const DEFAULT_PARALLEL_CHUNKS = 1; // 单路分段顺序渲染 × 6 并发：只开 1 个 Chrome + 1 个 OffthreadVideo 解码器，独享 1GB 缓存
+
+export function isRetryableRenderDiagnostic(diagnostics) {
+  const text = String(diagnostics || '');
+  return /Visited .+ but got no response|OpenedStream::get_frame|OffthreadVideoForRendering|std::io::error::Error|Target closed|Session closed|Protocol error|ECONNRESET/i.test(text);
+}
+
+export function computeRenderCacheKey(propsPath, { preview = false, chunkFrames = DEFAULT_CHUNK_FRAMES, totalFrames = 0 } = {}) {
+  const hash = createHash('sha256');
+  if (propsPath && fs.existsSync(propsPath)) {
+    hash.update(fs.readFileSync(propsPath));
+  }
+  hash.update(JSON.stringify({
+    preview: Boolean(preview),
+    chunkFrames: Number(chunkFrames),
+    totalFrames: Number(totalFrames),
+  }));
+  return hash.digest('hex');
+}
 
 export function projectRenderPaths(projectId) {
   const paths = getProjectPaths(projectId);
@@ -161,7 +179,7 @@ export function makeRenderCommand(projectId, {
   };
 }
 
-function runChildCommand(command, args, { cwd = rootDir, onStart, onOutput, retryOutputPath = null, maxAttempts = 2 } = {}) {
+function runChildCommand(command, args, { cwd = rootDir, onStart, onOutput, retryOutputPath = null, maxAttempts = 3 } = {}) {
   return (async () => {
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       let diagnostics = '';
@@ -192,13 +210,14 @@ function runChildCommand(command, args, { cwd = rootDir, onStart, onOutput, retr
         });
         return;
       } catch (error) {
-        if (attempt + 1 >= maxAttempts || !/Visited .+ but got no response/.test(diagnostics)) {
+        if (attempt + 1 >= maxAttempts || !isRetryableRenderDiagnostic(diagnostics)) {
           throw error;
         }
         if (retryOutputPath && fs.existsSync(retryOutputPath)) {
           try { fs.unlinkSync(retryOutputPath); } catch {}
         }
-        onOutput?.('本地渲染页面连接失败，正在重试一次。\n');
+        onOutput?.(`⚠️ 检测到偶发渲染/解码抖动，正在自动重试当前分段（第 ${attempt + 1}/${maxAttempts - 1} 次重试）...\n`);
+        await new Promise((resolve) => setTimeout(resolve, 300));
       }
     }
   })();
@@ -232,6 +251,24 @@ export async function renderProject(projectId, options = {}) {
   const preview = Boolean(options.preview);
   const finalPath = preview ? path.join(paths.outputDir, 'preview.mp4') : paths.videoPath;
   fs.mkdirSync(paths.outputDir, { recursive: true });
+  const renderLogPath = path.join(paths.outputDir, 'render.log');
+  const shouldLogToFile = options.logToFile !== false;
+  if (shouldLogToFile) {
+    try {
+      fs.writeFileSync(
+        renderLogPath,
+        `[${new Date().toISOString()}] 开始渲染工程 ${projectId} (preview=${preview})\n`,
+        'utf8'
+      );
+    } catch {}
+  }
+  const emitOutput = (text) => {
+    if (shouldLogToFile && text) {
+      try { fs.appendFileSync(renderLogPath, String(text), 'utf8'); } catch {}
+    }
+    options.onOutput?.(text);
+  };
+
   const runId = randomUUID().slice(0, 8);
   const temporaryPath = path.join(paths.outputDir, `.${preview ? 'preview' : projectId}.${runId}.mp4`);
 
@@ -325,7 +362,7 @@ export async function renderProject(projectId, options = {}) {
       await runChildCommand(initialCmd.command, initialCmd.args, {
         onStart: options.onStart,
         onOutput: (text) => {
-          options.onOutput?.(text);
+          emitOutput(text);
           const done = extractLatestFrameCount(text, singleChunk.totalFrames);
           if (done !== null && done >= singleChunk.renderedFrames) {
             singleChunk.renderedFrames = done;
@@ -342,12 +379,15 @@ export async function renderProject(projectId, options = {}) {
       emitProgress('completed', '🎉 全片渲染已完成');
       return finalPath;
     } catch (error) {
+      if (shouldLogToFile) {
+        try { fs.appendFileSync(renderLogPath, `\n❌ [${new Date().toISOString()}] 渲染失败: ${error.stack || error.message}\n`, 'utf8'); } catch {}
+      }
       if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
       throw error;
     }
   }
 
-  // 多分段并行渲染 + ffmpeg concat 无损拼接
+  // 多分段渲染（支持 output/.render-cache/ 断点续传 + 单段偶发失败自动重试）+ ffmpeg concat 无损拼接
   const parallelChunks = Math.min(
     chunks.length,
     Math.max(1, Number(options.parallelChunks) || DEFAULT_PARALLEL_CHUNKS)
@@ -356,8 +396,42 @@ export async function renderProject(projectId, options = {}) {
   const perWorkerCacheBytes = Math.floor((1024 * 1024 * 1024) / parallelChunks);
 
   const bundleDir = path.join(paths.outputDir, `.bundle-${preview ? 'preview' : projectId}-${runId}`);
-  const chunkDir = path.join(paths.outputDir, `.chunks-${preview ? 'preview' : projectId}-${runId}`);
-  fs.mkdirSync(chunkDir, { recursive: true });
+  const chunkDir = path.join(paths.outputDir, '.render-cache');
+  const cacheMetaPath = path.join(chunkDir, 'cache-meta.json');
+  const cacheKey = computeRenderCacheKey(paths.propsPath, { preview, chunkFrames, totalFrames });
+
+  let cacheValid = false;
+  if (fs.existsSync(cacheMetaPath)) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(cacheMetaPath, 'utf8'));
+      cacheValid = meta && meta.cacheKey === cacheKey;
+    } catch {}
+  }
+  if (!cacheValid) {
+    if (fs.existsSync(chunkDir)) {
+      try { fs.rmSync(chunkDir, { recursive: true, force: true }); } catch {}
+    }
+    fs.mkdirSync(chunkDir, { recursive: true });
+    fs.writeFileSync(
+      cacheMetaPath,
+      JSON.stringify({
+        cacheKey,
+        projectId,
+        preview,
+        totalFrames,
+        chunkFrames,
+        updatedAt: new Date().toISOString(),
+      }, null, 2),
+      'utf8'
+    );
+  } else {
+    fs.mkdirSync(chunkDir, { recursive: true });
+    for (const entry of fs.readdirSync(chunkDir)) {
+      if (entry.includes('.part-')) {
+        try { fs.unlinkSync(path.join(chunkDir, entry)); } catch {}
+      }
+    }
+  }
 
   const chunkChildren = new Set();
   const registerChild = (child) => {
@@ -367,18 +441,18 @@ export async function renderProject(projectId, options = {}) {
   };
 
   try {
-    options.onOutput?.(
-      `\n🚀 [${formatClockTime()}] [并行分段渲染] 全片共 ${totalFrames} 帧，已切分为 ${chunks.length} 段（${parallelChunks} 路并行 × 每路 ${perWorkerConcurrency} 核，JPEG + Apple 硬件加速）\n`
+    emitOutput(
+      `\n🚀 [${formatClockTime()}] [分段渲染] 全片共 ${totalFrames} 帧，已切分为 ${chunks.length} 段（${parallelChunks} 路分段 × 每路 ${perWorkerConcurrency} 核，JPEG + Apple 硬件加速 + 断点续传）\n`
     );
-    options.onOutput?.(`📦 [${formatClockTime()}] [1/3] 正在预打包 Remotion 工程（所有并行分段共享同一 Bundle，避免重复编译）...\n`);
+    emitOutput(`📦 [${formatClockTime()}] [1/3] 正在预打包 Remotion 工程（所有分段共享同一 Bundle，避免重复编译）...\n`);
     emitProgress('bundling', `📦 [1/3] 正在预打包工程 Bundle（共切分 ${chunks.length} 段）…`);
     await runChildCommand(
       remotionBin,
       ['bundle', entryPoint, `--out-dir=${bundleDir}`, `--public-dir=${paths.publicDir}`],
-      { onStart: registerChild, onOutput: options.onOutput, maxAttempts: 1 }
+      { onStart: registerChild, onOutput: emitOutput, maxAttempts: 1 }
     );
 
-    options.onOutput?.(`🎬 [${formatClockTime()}] [2/3] 开始并行渲染 ${chunks.length} 个视频分段...\n`);
+    emitOutput(`🎬 [${formatClockTime()}] [2/3] 开始渲染 ${chunks.length} 个视频分段...\n`);
     renderPhaseStartedMs = Date.now();
     const chunkFileNames = new Array(chunks.length);
     let nextChunkIdx = 0;
@@ -392,12 +466,31 @@ export async function renderProject(projectId, options = {}) {
         const chunkFilePath = path.join(chunkDir, chunkFileName);
         chunkFileNames[current.index] = chunkFileName;
 
+        if (fs.existsSync(chunkFilePath) && fs.statSync(chunkFilePath).size > 0) {
+          const nowIso = new Date().toISOString();
+          state.startedAt = state.startedAt || nowIso;
+          state.finishedAt = nowIso;
+          state.renderedFrames = state.totalFrames;
+          state.status = 'completed';
+          state.durationSec = 0;
+          completedCount++;
+          emitOutput(
+            `♻️ [${formatClockTime()}] [分段 ${current.index + 1}/${chunks.length}] 命中已缓存分段 (${chunkFileName})，直接跳过重渲！（已完成 ${completedCount}/${chunks.length} 段）\n`
+          );
+          emitProgress(
+            'rendering',
+            `♻️ 已跳过缓存分段 ${current.index + 1}/${chunks.length}（共完成 ${completedCount}/${chunks.length} 段）`
+          );
+          continue;
+        }
+
+        const tempChunkPath = `${chunkFilePath}.part-${runId}.mp4`;
         const chunkStartMs = Date.now();
         state.status = 'rendering';
         state.startedAt = new Date(chunkStartMs).toISOString();
         state.renderedFrames = 0;
 
-        options.onOutput?.(
+        emitOutput(
           `▶ [${formatClockTime(chunkStartMs)}] [分段 ${current.index + 1}/${chunks.length}] 开始渲染帧 ${current.startFrame}–${current.endFrame}...\n`
         );
         emitProgress(
@@ -408,7 +501,7 @@ export async function renderProject(projectId, options = {}) {
           ...options,
           preview,
           concurrency: perWorkerConcurrency,
-          outputPath: chunkFilePath,
+          outputPath: tempChunkPath,
           bundleEntryPoint: bundleDir,
           frameRange: [current.startFrame, current.endFrame],
           seamlessConcat: true,
@@ -417,7 +510,7 @@ export async function renderProject(projectId, options = {}) {
         await runChildCommand(command, args, {
           onStart: registerChild,
           onOutput: (text) => {
-            options.onOutput?.(text);
+            emitOutput(text);
             const done = extractLatestFrameCount(text, state.totalFrames);
             if (done !== null && done >= state.renderedFrames) {
               state.renderedFrames = done;
@@ -427,15 +520,17 @@ export async function renderProject(projectId, options = {}) {
               );
             }
           },
-          retryOutputPath: chunkFilePath,
+          retryOutputPath: tempChunkPath,
+          maxAttempts: 3,
         });
+        fs.renameSync(tempChunkPath, chunkFilePath);
         const chunkEndMs = Date.now();
         state.renderedFrames = state.totalFrames;
         state.status = 'completed';
         state.finishedAt = new Date(chunkEndMs).toISOString();
         state.durationSec = Math.max(1, Math.round((chunkEndMs - chunkStartMs) / 1000));
         completedCount++;
-        options.onOutput?.(
+        emitOutput(
           `✅ [${formatClockTime(chunkEndMs)}] [分段 ${current.index + 1}/${chunks.length}] 渲染完成（耗时 ${state.durationSec}s，已完成 ${completedCount}/${chunks.length} 段）\n`
         );
         emitProgress(
@@ -448,7 +543,7 @@ export async function renderProject(projectId, options = {}) {
     const workers = Array.from({ length: parallelChunks }, () => runWorker());
     await Promise.all(workers);
 
-    options.onOutput?.(`🔗 [${formatClockTime()}] [3/3] 正在用 ffmpeg 无损拼接 ${chunks.length} 个分段...\n`);
+    emitOutput(`🔗 [${formatClockTime()}] [3/3] 正在用 ffmpeg 无损拼接 ${chunks.length} 个分段...\n`);
     emitProgress('concatenating', `🔗 [3/3] 正在用 ffmpeg 无损拼接 ${chunks.length} 个分段…`);
     const { listContent, args: ffArgs } = makeConcatFfmpegArgs(chunkFileNames, temporaryPath);
     fs.writeFileSync(path.join(chunkDir, 'concat_list.txt'), listContent, 'utf8');
@@ -458,14 +553,29 @@ export async function renderProject(projectId, options = {}) {
     }
 
     fs.renameSync(temporaryPath, finalPath);
-    options.onOutput?.(`🎉 [${formatClockTime()}] [并行分段渲染完成] 成片已输出至：${finalPath}\n`);
+    if (fs.existsSync(chunkDir)) {
+      try { fs.rmSync(chunkDir, { recursive: true, force: true }); } catch {}
+    }
+    emitOutput(`🎉 [${formatClockTime()}] [分段渲染完成] 成片已输出至：${finalPath}\n`);
     emitProgress('completed', `🎉 全片 ${chunks.length} 段渲染与无损拼接全部完成`);
     return finalPath;
   } catch (error) {
+    if (shouldLogToFile) {
+      try { fs.appendFileSync(renderLogPath, `\n❌ [${new Date().toISOString()}] 渲染失败: ${error.stack || error.message}\n`, 'utf8'); } catch {}
+    }
     for (const child of chunkChildren) {
       try {
         if (process.platform !== 'win32') process.kill(-child.pid, 'SIGTERM');
         else child.kill('SIGTERM');
+      } catch {}
+    }
+    if (fs.existsSync(chunkDir)) {
+      try {
+        for (const entry of fs.readdirSync(chunkDir)) {
+          if (entry.includes('.part-')) {
+            try { fs.unlinkSync(path.join(chunkDir, entry)); } catch {}
+          }
+        }
       } catch {}
     }
     if (fs.existsSync(temporaryPath)) {
@@ -475,9 +585,6 @@ export async function renderProject(projectId, options = {}) {
   } finally {
     if (fs.existsSync(bundleDir)) {
       try { fs.rmSync(bundleDir, { recursive: true, force: true }); } catch {}
-    }
-    if (fs.existsSync(chunkDir)) {
-      try { fs.rmSync(chunkDir, { recursive: true, force: true }); } catch {}
     }
   }
 }
