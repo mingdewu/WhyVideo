@@ -446,19 +446,19 @@ window.observeLazySceneVideos = observeLazySceneVideos;
               <span class="truncate">🎙️ Step 1 · 口语指令 (下载秒数 / 字幕动效)</span>
               <span class="text-ink-muted font-mono shrink-0">语音或输入后点编译 ↵</span>
             </div>
-            <div class="flex items-center gap-1 min-w-0">
+            <div class="flex flex-wrap sm:flex-nowrap items-center gap-1 min-w-0">
               <input type="text" id="aiIntentInput_${idx}"
                      placeholder="${inputPlaceholder}"
                      value="${currentPromptVal}"
                      onkeydown="if(event.key==='Enter') applyAiIntentForRow(${idx})"
-                     class="min-w-0 flex-1 px-2 py-1.5 rounded-lg bg-input border border-info-line text-ink text-[10px] placeholder:text-ink-muted focus:border-ink focus:ring-ink focus:outline-none" />
+                     class="w-full sm:w-auto basis-full sm:basis-auto min-w-0 flex-1 px-2 py-1.5 rounded-lg bg-input border border-info-line text-ink text-[10px] placeholder:text-ink-muted focus:border-ink focus:ring-ink focus:outline-none" />
               <button type="button" id="aiVoiceBtn_${idx}" onclick="toggleVoiceInputForRow(${idx})"
                       aria-label="语音输入口语指令" aria-pressed="false"
                       title="点击开始语音输入口语指令（再次点击结束并转文字）"
-                      class="px-2 py-1.5 rounded-lg bg-surface hover:bg-danger-soft border border-info-line hover:border-danger-line text-info hover:text-danger font-bold text-[10px] whitespace-nowrap shrink-0 shadow cursor-pointer transition flex items-center gap-1">
+                      class="flex-1 sm:flex-none justify-center px-2 py-1.5 rounded-lg bg-surface hover:bg-danger-soft border border-info-line hover:border-danger-line text-info hover:text-danger font-bold text-[10px] whitespace-nowrap shrink-0 shadow cursor-pointer transition flex items-center gap-1">
                 🎤 语音
               </button>
-              <button type="button" onclick="applyAiIntentForRow(${idx})" class="px-2.5 py-1.5 rounded-lg bg-info-solid hover:bg-info-solid text-ink-inverse font-bold text-[10px] whitespace-nowrap shrink-0 shadow cursor-pointer transition" title="解析口语中的起止秒数生成下载跳转命令，或编译字幕与Remotion动效">
+              <button type="button" onclick="applyAiIntentForRow(${idx})" class="flex-1 sm:flex-none justify-center px-2.5 py-1.5 rounded-lg bg-info-solid hover:bg-info-solid text-ink-inverse font-bold text-[10px] whitespace-nowrap shrink-0 shadow cursor-pointer transition flex items-center" title="解析口语中的起止秒数生成下载跳转命令，或编译字幕与Remotion动效">
                 ✨ 编译
               </button>
             </div>
@@ -498,28 +498,28 @@ window.observeLazySceneVideos = observeLazySceneVideos;
               <span class="text-ink-muted font-mono truncate max-w-[120px] shrink-0" title="projects/${activeProjectId}/public/assets/video/">📂 assets/</span>
             </div>
             ${downloadRangeBadgeHtml}
-            <div class="flex items-center gap-1 min-w-0">
+            <div class="flex flex-wrap sm:flex-nowrap items-center gap-1 min-w-0">
               <input type="url" id="urlDownloadInput_${idx}"
                      value="${pendingUrlVal}"
                      oninput="window._pendingDownloadUrls = window._pendingDownloadUrls || {}; window._pendingDownloadUrls[${idx}] = this.value"
                      placeholder="🔗 粘贴视频链接 (YouTube/B站/抖音等)..."
                      onkeydown="if(event.key==='Enter') downloadUrlForRow(${idx})"
-                     class="w-0 min-w-0 flex-1 px-2 py-1.5 rounded-lg bg-input border border-info-line text-ink text-[10px] placeholder:text-ink-muted focus:border-ink focus:ring-ink focus:outline-none" />
+                     class="w-full sm:w-0 min-w-0 basis-full sm:basis-auto sm:flex-1 px-2 py-1.5 rounded-lg bg-input border border-info-line text-ink text-[10px] placeholder:text-ink-muted focus:border-ink focus:ring-ink focus:outline-none" />
               <button type="button" id="urlDownloadHeadBtn_${idx}" onclick="downloadUrlForRow(${idx}, 'head')"
                       title="从原视频开头截取，时长与第一列一致"
-                      class="px-2 py-1.5 rounded-lg bg-info-soft border border-info-line hover:bg-ok-solid hover:text-ink-inverse text-info font-bold text-[10px] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 transition">
+                      class="flex-1 sm:flex-none justify-center px-2 py-1.5 rounded-lg bg-info-soft border border-info-line hover:bg-ok-solid hover:text-ink-inverse text-info font-bold text-[10px] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 transition flex items-center">
                 前 ${visualDurSec} 秒
               </button>
               <button type="button" id="urlDownloadBtn_${idx}" onclick="downloadUrlForRow(${idx})"
-                      class="px-2 py-1.5 rounded-lg ${hasCompiledDlRange ? 'ring-1 ring-line-strong bg-ok-solid hover:bg-ok-hover' : 'bg-ok-solid hover:bg-ok-hover'} text-ink-inverse font-bold text-[10px] whitespace-nowrap shrink-0 shadow cursor-pointer transition">
+                      class="flex-1 sm:flex-none justify-center px-2 py-1.5 rounded-lg ${hasCompiledDlRange ? 'ring-1 ring-line-strong bg-ok-solid hover:bg-ok-hover' : 'bg-ok-solid hover:bg-ok-hover'} text-ink-inverse font-bold text-[10px] whitespace-nowrap shrink-0 shadow cursor-pointer transition flex items-center">
                 ${dlBtnText}
               </button>
             </div>
-            <div class="flex items-center justify-end gap-1 text-[10px] text-ink-secondary">
+            <div class="flex flex-wrap items-center justify-end gap-1 text-[10px] text-ink-secondary">
               <label for="urlDownloadStart_${idx}">起始秒数</label>
               <input type="number" id="urlDownloadStart_${idx}" min="0" step="0.1" required inputmode="decimal" placeholder="0"
                      onkeydown="if(event.key==='Enter'){event.preventDefault();downloadUrlForRow(${idx}, 'offset')}"
-                     class="w-16 min-w-0 px-2 py-1.5 rounded-lg bg-input border border-info-line text-ink focus:border-ink focus:outline-none" />
+                     class="w-24 sm:w-16 min-w-0 px-2 py-1.5 rounded-lg bg-input border border-info-line text-ink focus:border-ink focus:outline-none" />
               <button type="button" id="urlDownloadOffsetBtn_${idx}" onclick="downloadUrlForRow(${idx}, 'offset')"
                       title="从输入的秒数开始截取 ${visualDurSec} 秒"
                       class="px-2 py-1.5 rounded-lg bg-info-soft border border-info-line hover:bg-ok-solid hover:text-ink-inverse text-info font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 transition">

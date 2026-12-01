@@ -97,7 +97,11 @@
     .scene-field-label { display: none; }
 
     @media (max-width: 1023px) {
-      body.studio-page { padding: 0.75rem; overflow-wrap: anywhere; }
+      body.studio-page {
+        padding: 0.75rem 0.75rem calc(1.5rem + env(safe-area-inset-bottom, 0px)) 0.75rem;
+        overflow-x: clip;
+        overflow-wrap: anywhere;
+      }
       #appRootShell input:not([type="checkbox"], [type="radio"], [type="file"]),
       #appRootShell select, #appRootShell textarea,
       .studio-modal input:not([type="checkbox"], [type="radio"], [type="file"]),
@@ -107,8 +111,8 @@
         font-size: 1rem;
       }
       #appRootShell :is(button, a, label:has(input[type="radio"])),
-      #appRootShell :is(input[type="text"], input[type="number"], select),
-      .studio-modal :is(input[type="text"], input[type="password"], select),
+      #appRootShell :is(input[type="text"], input[type="number"], input[type="url"], select),
+      .studio-modal :is(input[type="text"], input[type="password"], input[type="url"], input[type="number"], select),
       .studio-modal button { min-height: 44px; }
       #appRootShell :is(button, a), .studio-modal button { white-space: normal; }
       #appHeader .project-picker {
@@ -119,7 +123,7 @@
       .project-picker label { grid-column: 1 / -1; }
       .project-picker select { width: 100%; }
       .workspace-tabs { width: 100%; }
-      .workspace-tabs button { flex: 1; justify-content: center; min-width: 0; }
+      .workspace-tabs button { flex: 1; justify-content: center; min-width: 0; padding-inline: 0.5rem; }
       #projectHeaderTitle { white-space: normal; }
       #producerHeaderActions:not(.hidden), #writerHeaderActions:not(.hidden) {
         display: grid;
@@ -135,6 +139,22 @@
       }
       #producerHeaderActions > :last-child:nth-child(odd),
       #writerHeaderActions > :last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+      }
+      .producer-timing-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.5rem;
+        width: 100%;
+      }
+      .producer-timing-actions > button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding-inline: 0.5rem;
+      }
+      #btnAutoPlanCuts {
         grid-column: 1 / -1;
       }
       #writerMainGrid > *, .writer-step-panel { min-width: 0; }
@@ -186,7 +206,7 @@
       .scene-asset-actions { flex-wrap: wrap; gap: 0.5rem; }
 
       .studio-modal.fixed { padding: 0.75rem; overscroll-behavior: contain; }
-      .studio-modal > .card {
+      .studio-modal > :is(.card, section) {
         max-height: calc(100dvh - 1.5rem);
         min-width: 0;
         display: flex;
@@ -202,7 +222,7 @@
         overscroll-behavior: contain;
       }
       .studio-modal button:is(.w-8, .w-9) { min-width: 44px; flex-shrink: 0; }
-      #writerPromptStageTabs { flex-wrap: wrap; }
+      #writerPromptStageTabs, #producerPromptStageTabs { flex-wrap: wrap; }
       #toast { inset-inline: 0.75rem; bottom: 0.75rem; }
     }
 
@@ -212,14 +232,16 @@
       touch-action: pan-x pan-y;
     }
     .studio-modal > div,
-    .studio-modal > .card {
+    .studio-modal > .card,
+    .studio-modal > section {
       display: flex;
       flex-direction: column;
       overflow: hidden;
       overscroll-behavior: contain;
     }
     .studio-modal > div > :first-child,
-    .studio-modal > .card > :first-child {
+    .studio-modal > .card > :first-child,
+    .studio-modal > section > :first-child {
       flex-shrink: 0;
       position: sticky;
       top: 0;

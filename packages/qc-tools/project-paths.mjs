@@ -9,7 +9,9 @@ export const SHARED_BGM_DIR = path.join(ROOT_DIR, 'public', 'audio', 'bgm');
 export function getSharedBgmDirectory(ownerId) {
   const user = requestContext.getStore()?.user;
   const id = ownerId || requestContext.getStore()?.projectOwnerId || user?.id;
-  return id ? path.join(SHARED_BGM_DIR, 'users', id) : SHARED_BGM_DIR;
+  if (id) return path.join(SHARED_BGM_DIR, 'users', id);
+  if (process.env.WHYVIDEO_SHARED_BGM_DIR) return path.resolve(process.env.WHYVIDEO_SHARED_BGM_DIR);
+  return SHARED_BGM_DIR;
 }
 
 export function listProjectIds() {

@@ -6,12 +6,18 @@ import { getPaths, readBody, renderJobs, voiceJobs, alignJobs, bgmAiJobs } from 
 const leases = new Map();
 const requests = new Map();
 const lifetime = 90000;
-function isExclusiveBusy(lease, project) {
-  return Boolean(lease?.busy || ['preparing', 'rendering'].includes(renderJobs.get(project)?.status) || ['queued', 'generating'].includes(voiceJobs.get(project)?.status) || alignJobs.get(project) || ['running', 'generating'].includes(bgmAiJobs.get(project)?.status));
+function isExclusiveBusy(lease, project, { ignoreVoiceJob = false } = {}) {
+  return Boolean(
+    lease?.busy
+    || ['preparing', 'rendering'].includes(renderJobs.get(project)?.status)
+    || (!ignoreVoiceJob && ['queued', 'generating'].includes(voiceJobs.get(project)?.status))
+    || alignJobs.get(project)
+    || ['running', 'generating'].includes(bgmAiJobs.get(project)?.status)
+  );
 }
 
-function isBusy(lease, project) {
-  return isExclusiveBusy(lease, project) || Boolean((lease?.activeDownloads || 0) > 0);
+function isBusy(lease, project, options) {
+  return isExclusiveBusy(lease, project, options) || Boolean((lease?.activeDownloads || 0) > 0);
 }
 
 export function projectRevision(projectId) {
@@ -138,11 +144,12 @@ export async function protectProjectWrite(req, res, url, fallbackProject) {
   if (!store.canWriteProject(req.user, project)) {
     reply(res, 409, { error: '当前页面没有编辑权，请先点击进入编辑' }); return true;
   }
+  const allowDuringVoice = url.pathname === '/api/extract-search-keywords' || url.pathname === '/api/publish/translate-script';
   if (lease?.userId !== req.user.id || lease?.token !== token) {
     if (!isSuperuser) {
       reply(res, 409, { error: '当前页面没有编辑权，请先点击进入编辑' }); return true;
     }
-    if (isBusy(lease, project)) {
+    if (isBusy(lease, project, { ignoreVoiceJob: allowDuringVoice })) {
       reply(res, 409, { error: '工程内容已经更新或操作仍在执行。当前输入已保留，请刷新后核对再保存' }); return true;
     }
     const validToken = typeof token === 'string' && /^[a-zA-Z0-9_-]{20,100}$/.test(token) ? token : null;
@@ -158,7 +165,7 @@ export async function protectProjectWrite(req, res, url, fallbackProject) {
     }
     lease.activeDownloads = (lease.activeDownloads || 0) + 1;
   } else {
-    if (!cancelling && (isExclusiveBusy(lease, project) || req.headers['x-project-revision'] !== projectRevision(project))) {
+    if (!cancelling && (isExclusiveBusy(lease, project, { ignoreVoiceJob: allowDuringVoice }) || req.headers['x-project-revision'] !== projectRevision(project))) {
       reply(res, 409, { error: '工程内容已经更新或操作仍在执行。当前输入已保留，请刷新后核对再保存' }); return true;
     }
     lease.busy = true;

@@ -14,6 +14,8 @@ import {
 } from '../../synthesize-bailian.mjs';
 import { probeDurationMs } from '../../narration-timing.mjs';
 import { parseSrt, renderSrt } from './publish-localization.mjs';
+import { getFinalScriptRawText } from './script-parser.mjs';
+import { readSharedServices } from './shared-services.mjs';
 
 export const englishDubJobs = new Map();
 const englishDubControllers = new Map();
@@ -405,19 +407,28 @@ export function extractChineseSourceNarration(paths) {
       const raw = fs.readFileSync(paths.finalScriptPath, 'utf8').trim();
       if (raw.startsWith('{') || raw.startsWith('[')) {
         const obj = JSON.parse(raw);
+        const fromHelper = getFinalScriptRawText(obj).trim();
+        if (fromHelper) return fromHelper;
+
+        const seg = obj?.script_segments && typeof obj.script_segments === 'object'
+          ? obj.script_segments
+          : obj;
         const parts = [];
-        if (typeof obj.opening === 'string' && obj.opening.trim()) parts.push(obj.opening.trim());
-        if (Array.isArray(obj.chapters)) {
-          for (const ch of obj.chapters) {
-            const text = ch?.narration || ch?.content || ch?.text || '';
+        if (typeof seg?.opening === 'string' && seg.opening.trim()) parts.push(seg.opening.trim());
+        if (Array.isArray(seg?.chapters)) {
+          for (const ch of seg.chapters) {
+            const text = ch?.narration_text || ch?.narration || ch?.content || ch?.text || '';
             if (typeof text === 'string' && text.trim()) parts.push(text.trim());
           }
         }
-        if (typeof obj.ending === 'string' && obj.ending.trim()) parts.push(obj.ending.trim());
+        const closingText = seg?.ending || seg?.closing;
+        if (typeof closingText === 'string' && closingText.trim()) parts.push(closingText.trim());
         if (parts.length > 0) return parts.join('\n\n');
-        if (typeof obj.full_text === 'string' && obj.full_text.trim()) return obj.full_text.trim();
+        if (typeof obj?.full_text === 'string' && obj.full_text.trim()) return obj.full_text.trim();
+        // Valid JSON with no recognized narration fields: fall through to scene-manifest.json instead of returning raw JSON.
+      } else if (raw) {
+        return raw;
       }
-      if (raw && raw !== '{}' && raw !== '[]') return raw;
     } catch {}
   }
   const manifestPath = paths?.manifestPath || (paths?.dataDir ? path.join(paths.dataDir, 'scene-manifest.json') : '');
@@ -714,13 +725,18 @@ export async function runEnglishDubJob(job, {
         segNames.push(segName);
       }
     } else if (engine === 'bailian') {
-      const effectiveKey = String(apiKey || '').trim() || process.env.DASHSCOPE_FOREIGN_DUB_API_KEY || process.env.DASHSCOPE_API_KEY;
+      const shared = readSharedServices();
+      const effectiveKey = String(apiKey || '').trim()
+        || shared.bailianForeignDubApiKey
+        || shared.bailianApiKey
+        || process.env.DASHSCOPE_FOREIGN_DUB_API_KEY
+        || process.env.DASHSCOPE_API_KEY;
       if (!effectiveKey) {
         throw new Error('未配置阿里云百炼 API Key，无法使用阿里云百炼合成。');
       }
-      const effectiveWsUrl = String(wsUrl || '').trim() || BAILIAN_WS_URL;
-      const effectiveModel = String(modelId || '').trim() || BAILIAN_WS_MODEL;
-      const effectiveVoice = String(voiceId || '').trim() || BAILIAN_WS_VOICE;
+      const effectiveWsUrl = String(wsUrl || '').trim() || shared.bailianForeignDubWsUrl || BAILIAN_WS_URL;
+      const effectiveModel = String(modelId || '').trim() || shared.bailianForeignDubModel || BAILIAN_WS_MODEL;
+      const effectiveVoice = String(voiceId || '').trim() || shared.bailianForeignDubVoice || BAILIAN_WS_VOICE;
       const chunks = splitEnglishTextForTts(cleanText, safeLang === 'ja' ? 500 : 900);
       if (!chunks.length) throw new Error(`${langLabel}旁白稿拆分结果为空`);
       for (let i = 0; i < chunks.length; i++) {

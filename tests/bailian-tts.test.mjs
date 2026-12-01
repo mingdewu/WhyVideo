@@ -271,3 +271,43 @@ test('GET /api/bailian/voices returns models, custom voices, and builtin fallbac
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('POST /api/bailian/config persists modelId and voiceId in shared-services.json', async () => {
+  const { handleAudioRenderRoutes } = await import('../packages/qc-tools/ui-server/routes/audio-render-routes.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bailian-model-persist-'));
+  const previous = process.env.WHYVIDEO_AUTH_DIR;
+  process.env.WHYVIDEO_AUTH_DIR = dir;
+  const call = async (method, body = {}) => {
+    let status, result;
+    await handleAudioRenderRoutes(
+      { method, user: { role: 'superuser' }, bodyJson: body },
+      { writeHead(code) { status = code; }, end(data) { result = JSON.parse(data); } },
+      { pathname: '/api/bailian/config' },
+    );
+    return { status, result };
+  };
+  try {
+    const saved = await call('POST', {
+      apiKey: 'sk-persist-test',
+      workspaceId: 'ws-persist',
+      modelId: 'qwen-audio-3.0-tts-plus',
+      voiceId: 'qwen-audio-3.0-tts-plus-bailian-custom',
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.result.apiKeyConfigured, true);
+    assert.equal(saved.result.workspaceId, 'ws-persist');
+    assert.equal(saved.result.modelId, 'qwen-audio-3.0-tts-plus');
+    assert.equal(saved.result.voiceId, 'qwen-audio-3.0-tts-plus-bailian-custom');
+
+    const loaded = await call('GET');
+    assert.equal(loaded.status, 200);
+    assert.equal(loaded.result.apiKeyConfigured, true);
+    assert.equal(loaded.result.workspaceId, 'ws-persist');
+    assert.equal(loaded.result.modelId, 'qwen-audio-3.0-tts-plus');
+    assert.equal(loaded.result.voiceId, 'qwen-audio-3.0-tts-plus-bailian-custom');
+  } finally {
+    if (previous === undefined) delete process.env.WHYVIDEO_AUTH_DIR;
+    else process.env.WHYVIDEO_AUTH_DIR = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

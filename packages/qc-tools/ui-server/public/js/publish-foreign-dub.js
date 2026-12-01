@@ -721,7 +721,15 @@ async function startEnglishDubGenerate() {
         return '';
       }
     })()
-    : '';
+    : engine === 'bailian'
+      ? (() => {
+        try {
+          return (localStorage.getItem('whyvideo_bailian_api_key') || '').trim();
+        } catch {
+          return '';
+        }
+      })()
+      : '';
   setEnglishDubStatus(text ? `⏳ 正在启动${langLabel}配音生成…` : `⏳ 正在启动：自动翻译中文终稿 → ${langLabel}配音…`);
   try {
     const res = await fetch('/api/publish/english-dub/generate?project=' + encodeURIComponent(project), {

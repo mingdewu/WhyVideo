@@ -18,7 +18,7 @@
         <span id="producerDubLangHint" class="text-[11px] text-ink-muted">当前目标：英语 (English)</span>
       </div>
 
-      <div class="flex-1 min-h-0 pt-3 grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+      <div class="studio-modal-content flex-1 min-h-0 overflow-y-auto pt-3 grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
         <!-- 步骤 1：外语旁白稿（先翻译或编辑） -->
         <div class="bg-subtle border border-line rounded-xl p-3 space-y-2 flex flex-col">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -75,7 +75,7 @@
 
           <!-- 试听与下载（音频 + 同步字幕） -->
           <div class="flex flex-wrap items-center gap-3 pt-2 border-t border-line">
-            <audio id="englishDubAudio" controls class="hidden flex-1 min-w-[200px] h-9"></audio>
+            <audio id="englishDubAudio" controls class="hidden flex-1 min-w-0 w-full sm:w-auto sm:min-w-[200px] h-9"></audio>
             <a id="englishDubAudioDownload" class="hidden text-xs text-info underline shrink-0" download="dub.mp3">⬇️ 下载配音 (.mp3)</a>
             <a id="englishDubSrtDownload" class="hidden text-xs text-info underline shrink-0" download="dub.srt">⬇️ 下载字幕 (.srt)</a>
           </div>

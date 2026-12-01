@@ -3,6 +3,7 @@ import path from 'path';
 import { spawn, spawnSync } from 'child_process';
 import { randomUUID } from 'node:crypto';
 import { rootDir, getPaths, voiceJobControllers } from './config.mjs';
+import { getSharedBgmDirectory } from '../../project-paths.mjs';
 import { syncCaptions, recalculateTimelines, syncTableToManifest, recompileProject } from './project-store.mjs';
 import { renderProject } from '../../render-project.mjs';
 import { synthesizeWithBailian } from '../../synthesize-bailian.mjs';
@@ -59,7 +60,11 @@ export async function runProjectRenderJob(job) {
       job.burnCaptions ? '--burn-captions' : '--no-burn-captions',
     ];
     await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, genPropsArgs, { cwd: rootDir, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(process.execPath, genPropsArgs, {
+        cwd: rootDir,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, WHYVIDEO_SHARED_BGM_DIR: getSharedBgmDirectory() },
+      });
       child.stdout.on('data', (chunk) => appendLog(chunk.toString()));
       child.stderr.on('data', (chunk) => appendLog(chunk.toString()));
       child.on('error', reject);

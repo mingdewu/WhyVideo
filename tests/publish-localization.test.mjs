@@ -4,7 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseSrt, renderSrt } from '../packages/qc-tools/ui-server/lib/publish-localization.mjs';
-import { translateSrtFromChinese } from '../packages/qc-tools/ui-server/lib/english-dub-service.mjs';
+import {
+  extractChineseSourceNarration,
+  translateSrtFromChinese,
+} from '../packages/qc-tools/ui-server/lib/english-dub-service.mjs';
 
 test('subtitle parsing preserves timestamps and translated text', () => {
   const input = '1\n00:00:00,100 --> 00:00:02,500\n你好\n\n2\n00:00:02,500 --> 00:00:04,000\n世界';
@@ -150,6 +153,58 @@ test('translateSrtFromChinese retries transient empty responses and splits persi
     assert.equal(fs.readFileSync(path.join(outputDir, 'test_retry_ja.srt'), 'utf8'), res.srtText);
   } finally {
     globalThis.fetch = previousFetch;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('extractChineseSourceNarration extracts clean narration from script_segments and legacy formats without leaking raw JSON', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'extract-narration-'));
+  try {
+    const finalScriptPath = path.join(dir, 'final-script.json');
+    const manifestPath = path.join(dir, 'scene-manifest.json');
+
+    // 1. script_segments format with narration_text
+    fs.writeFileSync(finalScriptPath, JSON.stringify({
+      project_id: 'test_proj',
+      title: '测试标题',
+      script_segments: {
+        opening: '开篇导引内容。',
+        chapters: [
+          { chapter_number: 1, chapter_title: '第一章', narration_text: '第一章旁白内容。' },
+          { chapter_number: 2, chapter_title: '第二章', narration_text: '第二章旁白内容。' },
+        ],
+        ending: '结尾总结内容。',
+      },
+    }), 'utf8');
+    const extractedSegments = extractChineseSourceNarration({ finalScriptPath, manifestPath });
+    assert.equal(extractedSegments, '开篇导引内容。\n\n第一章旁白内容。\n\n第二章旁白内容。\n\n结尾总结内容。');
+    assert.ok(!extractedSegments.includes('"narration_text"'));
+    assert.ok(!extractedSegments.includes('"script_segments"'));
+
+    // 2. Legacy flat format with chapters[].narration
+    fs.writeFileSync(finalScriptPath, JSON.stringify({
+      opening: '旧版开篇。',
+      chapters: [{ narration: '旧版第一章。' }],
+      ending: '旧版结尾。',
+    }), 'utf8');
+    const extractedLegacy = extractChineseSourceNarration({ finalScriptPath, manifestPath });
+    assert.equal(extractedLegacy, '旧版开篇。\n\n旧版第一章。\n\n旧版结尾。');
+
+    // 3. Unrecognized JSON structure must NOT return raw JSON; falls back to scene-manifest.json
+    fs.writeFileSync(finalScriptPath, JSON.stringify({ project_id: 'test_proj', meta_only: true }), 'utf8');
+    fs.writeFileSync(manifestPath, JSON.stringify({
+      scenes: [
+        { narration_text: '分镜一旁白。' },
+        { narration_text: '分镜二旁白。' },
+      ],
+    }), 'utf8');
+    const extractedFallback = extractChineseSourceNarration({ finalScriptPath, manifestPath });
+    assert.equal(extractedFallback, '分镜一旁白。\n分镜二旁白。');
+
+    // 4. Unrecognized JSON without manifest returns empty string
+    fs.rmSync(manifestPath);
+    assert.equal(extractChineseSourceNarration({ finalScriptPath, manifestPath }), '');
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

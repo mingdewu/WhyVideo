@@ -206,11 +206,22 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
       const body = await readBody(req);
       try {
         bailianBaseUrl(body.workspaceId || '');
-        saveSharedServices({bailianApiKey:body.apiKey || '', bailianWorkspaceId:body.workspaceId || ''});
+        saveSharedServices({
+          bailianApiKey: body.apiKey || '',
+          bailianWorkspaceId: body.workspaceId || '',
+          ...(typeof body.modelId === 'string' && body.modelId.trim() ? { bailianModel: body.modelId.trim() } : {}),
+          ...(typeof body.voiceId === 'string' && body.voiceId.trim() ? { bailianVoice: body.voiceId.trim() } : {}),
+        });
       } catch { return respond(400, {error:'百炼配置无效，请检查业务空间 ID'}); }
     } else if (req.method !== 'GET') return respond(405, {});
     const config = readSharedServices();
-    return respond(200, {apiKeyConfigured:Boolean(config.bailianApiKey), workspaceId:config.bailianWorkspaceId || '', canManage, modelId:BAILIAN_MODEL, voiceId:BAILIAN_VOICE});
+    return respond(200, {
+      apiKeyConfigured: Boolean(config.bailianApiKey),
+      workspaceId: config.bailianWorkspaceId || '',
+      canManage,
+      modelId: config.bailianModel || BAILIAN_MODEL,
+      voiceId: config.bailianVoice || BAILIAN_VOICE,
+    });
   }
 
   if (pathname === '/api/bailian/voices' && req.method === 'GET') {

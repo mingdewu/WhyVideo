@@ -8,7 +8,7 @@
         <button type="button" onclick="toggleAudioModal()" class="w-9 h-9 rounded-xl flex items-center justify-center text-ink-secondary hover:text-ink bg-subtle hover:bg-danger-soft hover:border-danger-line border border-line transition duration-150 text-xl font-bold cursor-pointer shrink-0" title="关闭退出 (Esc)">✕</button>
       </div>
 
-      <div class="flex-1 min-h-0 py-3 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div class="studio-modal-content flex-1 min-h-0 overflow-y-auto py-3 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div class="lg:col-span-7 space-y-3">
           <div>
             <label class="block text-xs font-semibold text-ink-secondary mb-1">选择配音提供商：</label>
@@ -68,8 +68,8 @@
                 ElevenLabs API Key：
                 <a href="https://elevenlabs.io" target="_blank" class="text-danger hover:underline text-[11px] font-normal ml-2">获取 API Key ↗</a>
               </label>
-              <div class="flex items-center gap-2">
-                <input type="password" id="elevenlabsKeyInput" oninput="onElevenlabsKeyInputChange()" onkeydown="if(event.key==='Enter'){event.preventDefault();loadElevenlabsVoices(true);}" placeholder="在此输入 xi-api-key（或在根目录 .env 中写入）..." class="flex-1 px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink" />
+              <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <input type="password" id="elevenlabsKeyInput" oninput="onElevenlabsKeyInputChange()" onkeydown="if(event.key==='Enter'){event.preventDefault();loadElevenlabsVoices(true);}" placeholder="在此输入 xi-api-key（或在根目录 .env 中写入）..." class="flex-1 min-w-0 px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink" />
                 <button type="button" id="btnFetchElevenlabsVoices" onclick="loadElevenlabsVoices(true)" class="px-3 py-2 text-xs font-bold rounded-xl bg-danger-soft hover:bg-danger-hover text-danger hover:text-ink-inverse border border-danger-line transition shrink-0 cursor-pointer">
                   🔄 拉取我的音色
                 </button>
@@ -91,7 +91,7 @@
               </select>
             </div>
 
-            <div class="grid grid-cols-2 gap-2.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label class="block text-xs font-semibold text-ink-secondary mb-1">语音模型 (Model)：</label>
                 <select id="elevenlabsModelSelect" onchange="syncElevenlabsStabilityStep(true)" class="w-full px-3 py-2 text-xs rounded-xl bg-input border border-line text-ink focus:outline-none focus:border-ink">
@@ -111,7 +111,7 @@
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-3 p-2.5 rounded-xl bg-subtle border border-line">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-2.5 rounded-xl bg-subtle border border-line">
               <div>
                 <div class="flex items-center justify-between text-xs mb-1">
                   <span class="font-semibold text-ink-secondary">稳定性 (Stability)</span>

@@ -30,7 +30,7 @@ export function loadEnv() {
 }
 loadEnv();
 
-export const PORT = process.env.PORT || 4000;
+export const PORT = process.env.PORT || 4200;
 export const defaultProjectId = selectDefaultProject();
 
 export const MIME_TYPES = {

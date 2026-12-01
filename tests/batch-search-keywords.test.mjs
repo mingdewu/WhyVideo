@@ -2,6 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { Readable } from 'node:stream';
+import { EventEmitter } from 'node:events';
+import { voiceJobs } from '../packages/qc-tools/ui-server/lib/config.mjs';
+import {
+  clearProjectEditState,
+  handleEditRoutes,
+  projectRevision,
+  protectProjectWrite,
+} from '../packages/qc-tools/ui-server/lib/edit-service.mjs';
 
 const source = fs.readFileSync(new URL('../packages/qc-tools/ui-server/public/js/producer-keywords.js', import.meta.url), 'utf8');
 
@@ -62,4 +71,86 @@ test('stop finishes the current scene without dispatching the remaining scenes',
   assert.equal(state.saved.size, 2);
   assert.equal(state.modal.length, 0);
   assert.equal(vm.runInContext('_batchKeywordRunning', state.context), false);
+});
+
+test('extract-search-keywords is allowed while audio generation is running, while other writes remain blocked', async () => {
+  const projectId = '__test_voice_keyword_concurrency__';
+  const token = 'test_edit_token_1234567890';
+  const accountStore = {
+    canReadProject: () => true,
+    canWriteProject: () => true,
+    getProjectOwner: () => 'u1',
+    setProjectDelegate: () => {},
+  };
+  const makeRes = () => {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.body = '';
+    res.writeHead = (status) => { res.statusCode = status; };
+    res.end = (chunk = '') => {
+      res.body += chunk;
+      res.emit('finish');
+    };
+    return res;
+  };
+  const makeReq = (pathname, body) => {
+    const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
+    req.method = 'POST';
+    req.headers = {
+      'x-edit-token': token,
+      'x-project-revision': projectRevision(projectId),
+    };
+    req.user = { id: 'u1', username: 'owner', role: 'user' };
+    req.accountStore = accountStore;
+    req.url = `${pathname}?project=${projectId}`;
+    return req;
+  };
+
+  try {
+    const acqRes = makeRes();
+    await handleEditRoutes(
+      makeReq('/api/edit/acquire'),
+      acqRes,
+      new URL(`http://127.0.0.1/api/edit/acquire?project=${projectId}`),
+    );
+    assert.equal(acqRes.statusCode, 200);
+
+    voiceJobs.set(projectId, { status: 'generating' });
+
+    const kwReq = makeReq('/api/extract-search-keywords', { projectId, sceneId: 'Shot-1' });
+    const kwRes = makeRes();
+    const kwBlocked = await protectProjectWrite(
+      kwReq,
+      kwRes,
+      new URL(`http://127.0.0.1/api/extract-search-keywords?project=${projectId}`),
+      projectId,
+    );
+    assert.equal(kwBlocked, false);
+    kwReq.finishProjectWrite();
+
+    const trReq = makeReq('/api/publish/translate-script', { projectId, targetLang: 'en' });
+    const trRes = makeRes();
+    const trBlocked = await protectProjectWrite(
+      trReq,
+      trRes,
+      new URL(`http://127.0.0.1/api/publish/translate-script?project=${projectId}`),
+      projectId,
+    );
+    assert.equal(trBlocked, false);
+    trReq.finishProjectWrite();
+
+    const splitReq = makeReq('/api/split-shot', { projectId });
+    const splitRes = makeRes();
+    const splitBlocked = await protectProjectWrite(
+      splitReq,
+      splitRes,
+      new URL(`http://127.0.0.1/api/split-shot?project=${projectId}`),
+      projectId,
+    );
+    assert.equal(splitBlocked, true);
+    assert.equal(splitRes.statusCode, 409);
+  } finally {
+    voiceJobs.delete(projectId);
+    clearProjectEditState(projectId, accountStore);
+  }
 });

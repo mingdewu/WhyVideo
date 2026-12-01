@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
 import { rootDir, defaultProjectId, getPaths } from './config.mjs';
-import { resolveProjectVideoPath } from '../../project-paths.mjs';
+import { resolveProjectVideoPath, getSharedBgmDirectory } from '../../project-paths.mjs';
 import {
   applyTimingToScenes,
   buildCaptionsFromTiming,
@@ -232,9 +232,13 @@ export function recompileProject(projectId) {
     syncCaptions(mf, curPaths.captionsPath, projectId);
   }
   spawnSync(
-    'node',
+    process.execPath,
     ['packages/qc-tools/generate-render-props.mjs', '--project', projectId],
-    { cwd: rootDir, stdio: 'inherit' }
+    {
+      cwd: rootDir,
+      stdio: 'inherit',
+      env: { ...process.env, WHYVIDEO_SHARED_BGM_DIR: getSharedBgmDirectory() },
+    }
   );
 }
 

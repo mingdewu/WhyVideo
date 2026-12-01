@@ -111,8 +111,8 @@ const server = http.createServer((req, res) =>
 
 function startServer(portToTry) {
   server.once('error', (err) => {
-    if (err.code === 'EADDRINUSE' && portToTry === 4000) {
-      startServer(4200);
+    if (err.code === 'EADDRINUSE' && portToTry === 4200) {
+      startServer(4300);
     } else {
       throw err;
     }

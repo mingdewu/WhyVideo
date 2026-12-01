@@ -62,12 +62,12 @@
             📐 时间轴：等待载入...
           </span>
           <span id="timingRhythmBadge" class="hidden px-2 py-0.5 rounded-lg bg-warn-soft border border-warn-line text-warn"></span>
-          <div id="mainNarrationAudioWrap" class="hidden flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-ok-soft border border-ok-line">
+          <div id="mainNarrationAudioWrap" class="hidden flex flex-wrap items-center gap-1.5 w-full sm:w-auto max-w-full px-2 py-0.5 rounded-lg bg-ok-soft border border-ok-line">
             <span class="text-[10px] font-bold text-ok shrink-0">🎧 全片旁白试听:</span>
-            <audio id="mainNarrationAudioPlayer" controls preload="metadata" class="h-6 w-52 sm:w-64"></audio>
+            <audio id="mainNarrationAudioPlayer" controls preload="metadata" class="h-8 sm:h-6 w-full sm:w-64 max-w-full"></audio>
           </div>
         </div>
-        <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <div class="producer-timing-actions w-full lg:w-auto flex flex-wrap items-center gap-2 min-w-0 lg:shrink-0">
           <button type="button" id="btnBatchExtractKeywords" onclick="batchExtractAllSearchKeywords()" class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-ink-inverse bg-info-solid hover:bg-info-solid border border-info-line transition cursor-pointer shadow-sm" title="用当前关键词模型重新提炼全部镜头的最佳搜索词，自动保存；运行中可点击停止">
             ✨ 一键 AI 提炼全部搜索词
           </button>

@@ -4,7 +4,7 @@ import { requestContext } from '../../request-context.mjs';
 import { ROOT_DIR, defaultProjectId, getProjectPaths } from '../../project-paths.mjs';
 
 const secrets = ['apiKey', 'tavilyApiKey', 'meowloadApiKey', 'elevenlabsApiKey', 'bailianApiKey', 'bailianForeignDubApiKey'];
-const fields = [...secrets, 'baseUrl', 'writerModel', 'textModel', 'keywordModel', 'videoModel', 'imageModel', 'bgmModel', 'bailianWorkspaceId', 'bailianForeignDubWsUrl', 'bailianForeignDubModel', 'bailianForeignDubVoice'];
+const fields = [...secrets, 'baseUrl', 'writerModel', 'textModel', 'keywordModel', 'videoModel', 'imageModel', 'bgmModel', 'bailianWorkspaceId', 'bailianModel', 'bailianVoice', 'bailianForeignDubWsUrl', 'bailianForeignDubModel', 'bailianForeignDubVoice'];
 const configPath = () => path.join(process.env.WHYVIDEO_AUTH_DIR || path.join(ROOT_DIR, '.whyvideo-auth'), 'shared-services.json');
 export function readSharedServices() {
   let legacy = {};

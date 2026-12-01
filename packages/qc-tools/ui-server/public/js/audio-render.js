@@ -38,6 +38,16 @@
         key.placeholder = data.apiKeyConfigured ? '服务端已配置；也可在此输入并记住本机密钥' : '输入北京地域的 API Key，自动记住在当前浏览器';
         if (document.activeElement !== workspace && workspace.value === initialWorkspace && localStorage.getItem('whyvideo_bailian_workspace_id') === null) workspace.value = data.workspaceId || '';
         workspace.disabled = !data.canManage;
+        if (data.modelId && localStorage.getItem('whyvideo_bailian_model_id') === null) {
+          localStorage.setItem('whyvideo_bailian_model_id', data.modelId);
+          const modelEl = document.getElementById('bailianModelSelect');
+          if (modelEl && Array.from(modelEl.options || []).some((o) => o.value === data.modelId)) modelEl.value = data.modelId;
+        }
+        if (data.voiceId && localStorage.getItem('whyvideo_bailian_voice_id') === null) {
+          localStorage.setItem('whyvideo_bailian_voice_id', data.voiceId);
+          const voiceEl = document.getElementById('bailianVoiceSelect');
+          if (voiceEl && Array.from(voiceEl.options || []).some((o) => o.value === data.voiceId)) voiceEl.value = data.voiceId;
+        }
         const remembered = Boolean(localStorage.getItem('whyvideo_bailian_api_key'));
         document.getElementById('bailianConfigStatus').textContent = remembered ? '当前浏览器已记住密钥，重新打开后会自动恢复' : data.apiKeyConfigured ? '服务端密钥已配置，可直接配音，无需重复输入' : '尚未配置密钥，请由管理员保存配置';
       } catch (err) { document.getElementById('bailianConfigStatus').textContent = err.message; }
@@ -205,6 +215,20 @@
         btn.textContent = '刷新中…';
       }
       try {
+        if (forceToast && window._bailianCanManage !== false) {
+          const enteredKey = (document.getElementById('bailianKeyInput')?.value || '').trim();
+          const enteredWs = (document.getElementById('bailianWorkspaceInput')?.value || '').trim();
+          if (enteredKey) {
+            const saveRes = await fetch('/api/bailian/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ apiKey: enteredKey, workspaceId: enteredWs }),
+            });
+            const saveData = await saveRes.json().catch(() => ({}));
+            if (!saveRes.ok) throw new Error(saveData.error || '百炼配置保存失败');
+            window._bailianKeyConfigured = saveData.apiKeyConfigured;
+          }
+        }
         const response = await fetch('/api/bailian/voices');
         const data = await response.json();
         if (!response.ok || !data?.ok) throw new Error(data?.error || '获取百炼音色失败');
@@ -821,7 +845,16 @@
       }
       if (provider === 'bailian' && window._bailianCanManage !== false) {
         try {
-          const response = await fetch('/api/bailian/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({apiKey:payload.apiKey, workspaceId:payload.workspaceId})});
+          const response = await fetch('/api/bailian/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              apiKey: payload.apiKey,
+              workspaceId: payload.workspaceId,
+              modelId: payload.modelId,
+              voiceId: payload.voiceId,
+            }),
+          });
           const data = await response.json();
           if (!response.ok) throw new Error(data.error || '百炼配置保存失败');
           window._bailianKeyConfigured = data.apiKeyConfigured;

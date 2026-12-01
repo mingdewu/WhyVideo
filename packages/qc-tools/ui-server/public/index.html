@@ -75,25 +75,23 @@
     <!-- 顶部导航栏与工程选择 -->
     <header id="appHeader" class="flex flex-col gap-2 pb-2.5 border-b border-line">
       <!-- 第一行：品牌标牌 + 制作工程选择框 + 右上角账号管理菜单 -->
-      <div class="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
-        <div class="flex flex-wrap items-center gap-2.5 min-w-0">
-          <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-action text-ink-inverse shrink-0">
-            WhyVideo Studio
-          </span>
-          
-          <!-- 制作工程选择框 -->
-          <div class="project-picker flex items-center gap-2 bg-surface px-3 py-1.5 rounded-xl border border-line-strong shadow-sm relative z-20 shrink-0">
-            <label for="projectSelect" class="text-xs font-bold text-ink shrink-0">📁 制作工程：</label>
-            <select id="projectSelect" onchange="onProjectSelectChange(this.value)" style="color-scheme: light;" class="relative z-30 bg-input text-ink font-extrabold text-xs px-2.5 py-1.5 rounded-lg border border-line-strong focus:outline-none focus:border-ink cursor-pointer min-w-[180px] max-w-[300px]">
-              <!--SERVER_PROJECT_OPTIONS-->
-            </select>
-            <button id="btnConfirmProject" onclick="confirmSwitchProject()" class="px-3 py-1 rounded-lg text-ink-inverse font-black text-xs shadow transition cursor-pointer shrink-0 bg-action hover:bg-action-hover">确定</button>
-            <button id="btnDeleteProject" onclick="deleteCurrentProject()" class="px-2.5 py-1 rounded-lg bg-danger-soft hover:bg-danger-hover border border-danger-line text-danger hover:text-ink-inverse text-xs font-bold transition cursor-pointer shrink-0" title="删除当前工程">🗑️ 删除</button>
-          </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
+        <span class="order-1 px-2.5 py-1 rounded-full text-xs font-bold bg-action text-ink-inverse shrink-0">
+          WhyVideo Studio
+        </span>
+
+        <!-- 制作工程选择框 -->
+        <div class="project-picker order-3 lg:order-2 w-full lg:w-auto flex items-center gap-2 bg-surface px-3 py-1.5 rounded-xl border border-line-strong shadow-sm relative z-20 shrink-0">
+          <label for="projectSelect" class="text-xs font-bold text-ink shrink-0">📁 制作工程：</label>
+          <select id="projectSelect" onchange="onProjectSelectChange(this.value)" style="color-scheme: light;" class="relative z-30 bg-input text-ink font-extrabold text-xs px-2.5 py-1.5 rounded-lg border border-line-strong focus:outline-none focus:border-ink cursor-pointer min-w-[180px] max-w-[300px]">
+            <!--SERVER_PROJECT_OPTIONS-->
+          </select>
+          <button id="btnConfirmProject" onclick="confirmSwitchProject()" class="px-3 py-1 rounded-lg text-ink-inverse font-black text-xs shadow transition cursor-pointer shrink-0 bg-action hover:bg-action-hover">确定</button>
+          <button id="btnDeleteProject" onclick="deleteCurrentProject()" class="px-2.5 py-1 rounded-lg bg-danger-soft hover:bg-danger-hover border border-danger-line text-danger hover:text-ink-inverse text-xs font-bold transition cursor-pointer shrink-0" title="删除当前工程">🗑️ 删除</button>
         </div>
 
         <!-- 顶部最右上角统一账号、系统管理与编辑状态入口 -->
-        <div id="studioAccountMenuMount" class="relative z-50 ml-auto flex items-center justify-end shrink-0 empty:hidden"></div>
+        <div id="studioAccountMenuMount" class="order-2 lg:order-3 relative z-50 ml-auto flex items-center justify-end shrink-0 empty:hidden"></div>
       </div>
 
       <!-- 第二行：工作台切换胶囊 + 页面标题 + 当前工作台快捷操作组 -->
@@ -101,10 +99,10 @@
         <div class="flex flex-wrap sm:flex-nowrap items-center gap-3 min-w-0">
           <div class="workspace-tabs inline-flex p-1 bg-subtle rounded-xl border border-line-strong shadow-inner shrink-0">
             <button id="navTabWriter" type="button" onclick="switchWorkspaceTab('writer')" class="px-3.5 py-1.5 text-xs font-black rounded-lg transition flex items-center gap-1.5 text-ink-muted hover:text-ink cursor-pointer">
-              ✍️ 文案创作台 (Writer)
+              ✍️ 文案创作台 <span class="hidden sm:inline">(Writer)</span>
             </button>
             <button id="navTabProducer" type="button" onclick="switchWorkspaceTab('producer')" class="px-3.5 py-1.5 text-xs font-black rounded-lg transition flex items-center gap-1.5 text-ink-inverse shadow cursor-pointer bg-action hover:bg-action-hover">
-              🎬 视觉分镜台 (Producer)
+              🎬 视觉分镜台 <span class="hidden sm:inline">(Producer)</span>
             </button>
             <button id="navTabPublish" type="button" onclick="switchWorkspaceTab('publish')" class="px-3.5 py-1.5 text-xs font-black rounded-lg transition flex items-center gap-1.5 text-ink-muted hover:text-ink cursor-pointer">🚀 发布台</button>
           </div>
