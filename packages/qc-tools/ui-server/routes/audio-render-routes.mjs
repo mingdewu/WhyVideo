@@ -27,6 +27,7 @@ import { recompileProject } from '../lib/project-store.mjs';
 import { callOpenRouterText } from '../lib/llm-gateway.mjs';
 import { runProjectRenderJob, runVoiceboxJob, runElevenlabsFullJob, runBailianJob } from '../lib/jobs-service.mjs';
 import { projectRenderPaths, DEFAULT_RENDER_CONCURRENCY } from '../../render-project.mjs';
+import { runRenderPreflight } from '../../preflight-review.mjs';
 import { getSharedBgmDirectory } from '../../project-paths.mjs';
 import { getVoiceboxProfiles } from '../../synthesize-voicebox.mjs';
 import { buildElevenlabsTtsPayload } from '../../synthesize-elevenlabs.mjs';
@@ -150,6 +151,28 @@ const buildBgmApiResponse = (targetProj, configOverride = null, extra = {}) => {
 };
 
 export async function handleAudioRenderRoutes(req, res, { pathname, queryProject }) {
+  if (req.method === 'GET' && pathname === '/api/render-preflight') {
+    if (req.user && !req.accountStore.canReadProject(req.user, queryProject)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: '无权访问此工程' }));
+    }
+    projectRenderPaths(queryProject);
+    const reqUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const rawBurn = reqUrl.searchParams.get('burnCaptions');
+    const burnCaptions = rawBurn === null ? true : !['0', 'false', 'no'].includes(String(rawBurn).toLowerCase());
+    const anyOtherRenderRunning = [...renderJobs.entries()].some(
+      ([id, job]) => id !== queryProject && ['preparing', 'rendering'].includes(job.status)
+    );
+    const report = runRenderPreflight(queryProject, {
+      burnCaptions,
+      activeRenderJob: renderJobs.get(queryProject) || null,
+      anyOtherRenderRunning,
+      activeVoiceJob: voiceJobs.get(queryProject) || null,
+    });
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: true, ...report }));
+  }
+
   if (req.method === 'GET' && pathname === '/api/render-status') {
     if (req.user && !req.accountStore.canReadProject(req.user, queryProject)) {
       res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -183,9 +206,25 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
       res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
       return res.end(JSON.stringify({ ok: false, error: '服务器正在渲染其他视频，请稍后重试' }));
     }
+    const isPreview = Boolean(body.preview);
+    if (!isPreview) {
+      const preflight = runRenderPreflight(projectId, {
+        burnCaptions: Boolean(body.burnCaptions),
+        activeRenderJob: existing || null,
+        activeVoiceJob: activeVoice || null,
+      });
+      if (!preflight.canRender) {
+        res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({
+          ok: false,
+          error: '渲染前体检未通过：' + preflight.blockers.map((b) => b.title).join('；'),
+          preflight,
+        }));
+      }
+    }
     const job = {
       projectId,
-      preview: Boolean(body.preview),
+      preview: isPreview,
       burnCaptions: Boolean(body.burnCaptions),
       concurrency: Number(body.concurrency) || DEFAULT_RENDER_CONCURRENCY,
       status: 'preparing',
