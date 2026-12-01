@@ -323,17 +323,223 @@ function toggleGlobalPromptDrawer() {
       }
     }
 
+    function renderPreflightIssueCard(item, tone) {
+      const isBlocker = tone === 'blocker';
+      const boxCls = isBlocker
+        ? 'p-2.5 rounded-xl bg-danger-soft border border-danger-line space-y-1'
+        : 'p-2.5 rounded-xl bg-warn-soft border border-warn-line space-y-1';
+      const titleCls = isBlocker ? 'text-danger font-bold text-xs' : 'text-warn font-bold text-xs';
+      const icon = isBlocker ? '🔴' : '🟡';
+      const jumpBtn = Number.isInteger(item.sceneIndex)
+        ? `<button type="button" onclick="jumpToPreflightScene(${item.sceneIndex})" class="shrink-0 px-2 py-0.5 rounded-lg bg-surface hover:bg-muted border border-line text-[11px] font-bold text-ink transition cursor-pointer">定位到 ${escapeHtml(item.sceneId || ('Shot-' + (item.sceneIndex + 1)))}</button>`
+        : '';
+      const suggestionHtml = item.suggestion
+        ? `<div class="text-[11px] text-ink-secondary">💡 ${escapeHtml(item.suggestion)}</div>`
+        : '';
+      return `<div class="${boxCls}">
+        <div class="flex items-start justify-between gap-2">
+          <div class="${titleCls}">${icon} ${escapeHtml(item.title || '')}</div>
+          ${jumpBtn}
+        </div>
+        <div class="text-[11px] text-ink-secondary leading-relaxed">${escapeHtml(item.detail || '')}</div>
+        ${suggestionHtml}
+      </div>`;
+    }
+
+    function applyPreflightConfirmButtonState(blockersCount, warningsCount) {
+      const confirmBtn = document.getElementById('confirmStartFinalRenderBtn');
+      if (!confirmBtn) return;
+      confirmBtn.classList.remove(
+        'bg-ok-solid', 'hover:bg-ok-hover',
+        'bg-warn-solid', 'hover:opacity-90',
+        'bg-danger-solid', 'opacity-60', 'cursor-not-allowed'
+      );
+      if (blockersCount > 0) {
+        confirmBtn.disabled = true;
+        confirmBtn.classList.add('bg-danger-solid', 'opacity-60', 'cursor-not-allowed');
+        confirmBtn.textContent = `🚫 请先修复阻断错误 (${blockersCount})`;
+      } else if (warningsCount > 0) {
+        confirmBtn.disabled = false;
+        confirmBtn.classList.add('bg-warn-solid', 'hover:opacity-90');
+        confirmBtn.textContent = `⚠️ 忽略警告并开始渲染`;
+      } else {
+        confirmBtn.disabled = false;
+        confirmBtn.classList.add('bg-ok-solid', 'hover:bg-ok-hover');
+        confirmBtn.textContent = `🚀 确认并开始渲染`;
+      }
+    }
+
+    async function loadRenderPreflightReview() {
+      const projectId = activeProjectId;
+      const reqSeq = (window._preflightSeq = (window._preflightSeq || 0) + 1);
+      const loadingEl = document.getElementById('preflightLoading');
+      const badgesEl = document.getElementById('preflightBadges');
+      const issuesEl = document.getElementById('preflightIssuesContainer');
+      const confirmBtn = document.getElementById('confirmStartFinalRenderBtn');
+      const recheckBtn = document.getElementById('recheckPreflightBtn');
+      const burnCaptionsEl = document.getElementById('finalRenderBurnCaptions');
+      const burnCaptions = burnCaptionsEl ? Boolean(burnCaptionsEl.checked) : true;
+
+      if (loadingEl) {
+        loadingEl.classList.remove('hidden');
+        loadingEl.innerHTML = '<span class="animate-pulse">🔍 正在进行渲染前体检…</span>';
+      }
+      if (badgesEl) badgesEl.classList.add('hidden');
+      if (issuesEl) issuesEl.innerHTML = '';
+      if (recheckBtn) recheckBtn.disabled = true;
+      if (confirmBtn) {
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = '🔍 体检中…';
+      }
+
+      try {
+        const url = `/api/render-preflight?project=${encodeURIComponent(projectId)}&burnCaptions=${burnCaptions ? '1' : '0'}`;
+        const response = await fetch(url, { cache: 'no-store' });
+        const data = await response.json();
+        if (window._preflightSeq !== reqSeq || activeProjectId !== projectId) return;
+        if (!response.ok || !data.ok) {
+          throw new Error(data.error || '渲染前体检失败');
+        }
+
+        const summary = data.summary || {};
+        const blockers = Array.isArray(data.blockers) ? data.blockers : [];
+        const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+        const passed = Array.isArray(data.passed) ? data.passed : [];
+
+        const timingEl = document.getElementById('finalRenderTimingSummary');
+        const assetEl = document.getElementById('finalRenderAssetSummary');
+        const chunkEl = document.getElementById('finalRenderChunkSummary');
+        const sceneEl = document.getElementById('finalRenderSceneSummary');
+
+        const totalSec = Number(summary.totalDurationMs || 0) / 1000;
+        const audioSec = Number(summary.audioDurationMs || 0) / 1000;
+        if (sceneEl && summary.totalScenes > 0) {
+          sceneEl.textContent = `${summary.totalScenes} 镜 · 全片约 ${(totalSec / 60).toFixed(1)} 分钟`;
+        }
+        if (timingEl) {
+          const alignLabel = summary.timingAligned
+            ? `已对齐 (${summary.timingMethod || 'whisper'})`
+            : (summary.timingMethod ? `需重对齐 (${summary.timingMethod})` : '未对齐（估算）');
+          const durStr = audioSec > 0 ? `${audioSec.toFixed(1)}s 音频` : '无音频';
+          timingEl.textContent = `${durStr} · ${alignLabel}`;
+        }
+        if (assetEl) {
+          const parts = [`实拍/图片 ${summary.boundMediaScenes || 0} 镜`];
+          if (summary.proceduralScenes > 0) parts.push(`程序化 ${summary.proceduralScenes} 镜`);
+          if (summary.missingAssetScenes > 0) parts.push(`缺素材 ${summary.missingAssetScenes} 镜`);
+          assetEl.textContent = parts.join(' · ');
+        }
+        if (chunkEl) {
+          const chunkTxt = summary.estimatedChunks > 0 ? `约 ${summary.estimatedChunks} 个分段（每段 2 分钟）` : '-';
+          const cacheTxt = summary.hasRenderCache ? ' · ♻️ 存在断点续传缓存' : '';
+          const bgmTxt = summary.bgmEnabled ? ' · 🎵 已启用 BGM' : ' · 纯旁白';
+          chunkEl.textContent = `${chunkTxt}${bgmTxt}${cacheTxt}`;
+        }
+
+        if (loadingEl) {
+          if (blockers.length > 0) {
+            loadingEl.innerHTML = `<span class="text-danger font-bold">❌ 发现 ${blockers.length} 项阻断问题，修复前无法渲染</span>`;
+          } else if (warnings.length > 0) {
+            loadingEl.innerHTML = `<span class="text-warn font-bold">⚠️ 无阻断错误，但有 ${warnings.length} 项质量提醒</span>`;
+          } else {
+            loadingEl.innerHTML = '<span class="text-ok font-bold">✅ 全部体检项通过，可放心开始最终渲染</span>';
+          }
+        }
+
+        if (badgesEl) {
+          badgesEl.classList.remove('hidden');
+          badgesEl.innerHTML = [
+            `<span class="px-2 py-0.5 rounded-md ${blockers.length > 0 ? 'bg-danger-soft text-danger border border-danger-line' : 'bg-subtle text-ink-muted border border-line'}">🔴 阻断 ${blockers.length}</span>`,
+            `<span class="px-2 py-0.5 rounded-md ${warnings.length > 0 ? 'bg-warn-soft text-warn border border-warn-line' : 'bg-subtle text-ink-muted border border-line'}">🟡 警告 ${warnings.length}</span>`,
+            `<span class="px-2 py-0.5 rounded-md bg-ok-soft text-ok border border-ok-line">🟢 通过 ${passed.length}</span>`,
+          ].join('');
+        }
+
+        if (issuesEl) {
+          const sections = [];
+          if (blockers.length > 0) {
+            sections.push(`<div class="space-y-1.5">
+              <div class="text-[11px] font-black text-danger uppercase tracking-wide">必须修复的阻断问题 (${blockers.length})</div>
+              ${blockers.map((item) => renderPreflightIssueCard(item, 'blocker')).join('')}
+            </div>`);
+          }
+          if (warnings.length > 0) {
+            sections.push(`<div class="space-y-1.5">
+              <div class="text-[11px] font-black text-warn uppercase tracking-wide">建议检查的警告项 (${warnings.length})</div>
+              ${warnings.map((item) => renderPreflightIssueCard(item, 'warning')).join('')}
+            </div>`);
+          }
+          if (passed.length > 0) {
+            const openAttr = blockers.length === 0 && warnings.length === 0 ? ' open' : '';
+            sections.push(`<details${openAttr} class="rounded-xl bg-subtle border border-line px-3 py-2">
+              <summary class="cursor-pointer select-none text-[11px] font-bold text-ok">🟢 查看已通过检查项 (${passed.length})</summary>
+              <ul class="mt-2 space-y-1 text-[11px] text-ink-secondary">
+                ${passed.map((p) => `<li class="flex items-start gap-1.5"><span class="text-ok shrink-0">✓</span><span><strong class="text-ink">${escapeHtml(p.title || '')}</strong>：${escapeHtml(p.detail || '')}</span></li>`).join('')}
+              </ul>
+            </details>`);
+          }
+          issuesEl.innerHTML = sections.join('');
+        }
+
+        applyPreflightConfirmButtonState(blockers.length, warnings.length);
+      } catch (err) {
+        if (window._preflightSeq !== reqSeq) return;
+        if (loadingEl) {
+          loadingEl.innerHTML = `<span class="text-danger font-bold">❌ 体检请求失败：${escapeHtml(err.message || '未知错误')}</span>`;
+        }
+        if (issuesEl) {
+          issuesEl.innerHTML = `<div class="p-2.5 rounded-xl bg-danger-soft border border-danger-line text-[11px] text-danger">${escapeHtml(err.message || '无法连接体检接口')}</div>`;
+        }
+        applyPreflightConfirmButtonState(1, 0);
+      } finally {
+        if (recheckBtn && window._preflightSeq === reqSeq) {
+          recheckBtn.disabled = false;
+        }
+      }
+    }
+
+    function jumpToPreflightScene(sceneIdx) {
+      closeFinalRenderConfirmModal();
+      if (typeof switchWorkspaceTab === 'function' && typeof currentWorkspaceTab !== 'undefined' && currentWorkspaceTab !== 'producer') {
+        switchWorkspaceTab('producer');
+      }
+      const tryScroll = (attempt = 0) => {
+        const row = document.querySelector(`tr[data-scene-idx="${sceneIdx}"]`);
+        if (row) {
+          row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          row.classList.add('bg-warn-soft');
+          row.style.outline = '2px solid var(--tone-warn-solid)';
+          row.style.outlineOffset = '-2px';
+          setTimeout(() => {
+            row.classList.remove('bg-warn-soft');
+            row.style.outline = '';
+            row.style.outlineOffset = '';
+          }, 2200);
+        } else if (attempt < 10) {
+          setTimeout(() => tryScroll(attempt + 1), 120);
+        }
+      };
+      setTimeout(() => tryScroll(0), 60);
+    }
+
     function openFinalRenderConfirmModal() {
       const modal = document.getElementById('finalRenderConfirmModal');
       if (!modal) return startFinalRender();
       const projEl = document.getElementById('finalRenderProjectName');
       const sumEl = document.getElementById('finalRenderSceneSummary');
+      const timingEl = document.getElementById('finalRenderTimingSummary');
+      const assetEl = document.getElementById('finalRenderAssetSummary');
+      const chunkEl = document.getElementById('finalRenderChunkSummary');
       const scenes = manifestData?.scenes || [];
       const totalSec = manifestData?.total_duration_sec || 0;
       const totalMin = totalSec > 0 ? (totalSec / 60).toFixed(1) : '0.0';
       if (projEl) projEl.textContent = activeProjectId || '-';
       if (sumEl) sumEl.textContent = `${scenes.length} 镜 · 全片约 ${totalMin} 分钟`;
+      if (timingEl) timingEl.textContent = '检查中…';
+      if (assetEl) assetEl.textContent = '检查中…';
+      if (chunkEl) chunkEl.textContent = '检查中…';
       modal.classList.remove('hidden');
+      void loadRenderPreflightReview();
     }
 
     function closeFinalRenderConfirmModal() {
