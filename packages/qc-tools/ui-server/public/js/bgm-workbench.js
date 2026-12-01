@@ -126,17 +126,22 @@ let bgmWorkbenchState = {
         }
       }
 
+      const formatPlaylistItem = (c) => {
+        const range = formatBgmTime(c.start_ms) + (c.end_ms ? ('~' + formatBgmTime(c.end_ms)) : '');
+        const offsetTip = c.trim_start_ms > 0 ? ('（从 ' + formatBgmTime(c.trim_start_ms) + ' 切入）') : '';
+        return range + '  ' + c.title + offsetTip;
+      };
       const autoSummary = document.getElementById('bgmAutoSummary');
       if (autoSummary) autoSummary.textContent = cfg.ai_plan && cfg.multi_track && cfg.enabled
-        ? '已使用 ' + cfg.ai_plan.model + ' 分析 ' + cfg.ai_plan.track_count + ' 首音乐。' + (cfg.ai_plan.summary ? '\n' + cfg.ai_plan.summary : '') + '\n' + (cfg.playlist || []).map(c => formatBgmTime(c.start_ms) + '  ' + c.title).join('\n')
+        ? '已使用 ' + cfg.ai_plan.model + ' 分析 ' + cfg.ai_plan.track_count + ' 首音乐。' + (cfg.ai_plan.summary ? '\n' + cfg.ai_plan.summary : '') + '\n' + (cfg.playlist || []).map(formatPlaylistItem).join('\n')
         : '尚未生成 AI 选曲方案。现有轮换不代表 AI 已听过音乐。';
       renderBgmSegments();
       const multiToggle = document.getElementById('bgmMultiTrackToggle');
       if (multiToggle) multiToggle.checked = Boolean(cfg.multi_track);
       const plan = document.getElementById('bgmPlaylistPreview');
       if (plan) plan.textContent = cfg.multi_track ? ((cfg.playlist || []).length
-        ? '已保存的轮换方案：\n' + cfg.playlist.map(c => formatBgmTime(c.start_ms) + ' ' + c.title).join('\n')
-        : '保存后生成轮换方案。') : '';
+        ? '已保存的分段配乐方案：\n' + cfg.playlist.map(formatPlaylistItem).join('\n')
+        : '保存后生成分段配乐方案。') : '';
       renderBgmTracks();
       renderBgmRecommendations();
       syncBgmSettingsInputs();
@@ -172,6 +177,7 @@ let bgmWorkbenchState = {
         return;
       }
 
+      const allTracks = bgmWorkbenchState.config?.tracks || [];
       box.innerHTML = segs.map((seg, idx) => {
         const energyColor = seg.energy === 'high'
           ? 'text-warn border-warn-line bg-warn-soft'
@@ -179,6 +185,10 @@ let bgmWorkbenchState = {
             ? 'text-ok border-ok-line bg-ok-soft'
             : 'text-info border-info-line bg-info-soft');
         const energyBadge = seg.energy === 'high' ? '高潮/张力' : (seg.energy === 'low' ? '沉静/铺垫' : '稳健推进');
+        const trackOptions = ['<option value="">自动/沿用</option>'].concat(
+          allTracks.map((tr) => '<option value="' + escapeHtml(tr.track_id) + '"' + (seg.track_id === tr.track_id ? ' selected' : '') + '>' + escapeHtml(tr.title || tr.track_id) + '</option>')
+        ).join('');
+        const startSec = Math.max(0, Math.round((Number(seg.track_start_ms) || 0) / 1000));
         return '<div class="p-3 rounded-xl bg-subtle border border-line space-y-1.5">' +
           '<div class="flex items-center justify-between gap-2">' +
             '<span class="font-bold text-ink truncate">' + escapeHtml(seg.label || ('段落 ' + (idx + 1))) + '</span>' +
@@ -187,6 +197,10 @@ let bgmWorkbenchState = {
           '<div class="text-[11px] text-ink-muted font-mono">' + formatBgmTime(seg.start_ms) + ' ~ ' + formatBgmTime(seg.end_ms) + ' · <span class="text-warn font-sans font-semibold">' + escapeHtml(seg.mood || '') + '</span></div>' +
           (seg.music_style_hint ? '<div class="text-[10px] text-accent">🎼 ' + escapeHtml(seg.music_style_hint) + '</div>' : '') +
           (seg.reason ? '<div class="text-[10px] text-ink-muted line-clamp-2">' + escapeHtml(seg.reason) + '</div>' : '') +
+          '<div class="flex items-center justify-between gap-2 pt-1 border-t border-line text-[10px]">' +
+            '<select onchange="onBgmSegmentTrackChange(' + idx + ', this.value)" class="flex-1 min-w-0 bg-canvas border border-line rounded px-1.5 py-0.5 text-ink">' + trackOptions + '</select>' +
+            '<label class="flex items-center gap-1 text-ink-muted shrink-0">曲内切入(秒)<input type="number" min="0" step="1" value="' + startSec + '" oninput="onBgmSegmentStartSecChange(' + idx + ', this.value)" class="w-14 bg-canvas border border-line rounded px-1 py-0.5 text-ink font-mono text-right" /></label>' +
+          '</div>' +
           '<div class="flex items-center justify-between gap-2 pt-1 border-t border-line">' +
             '<span class="text-[10px] text-ink-muted">目标电平</span>' +
             '<div class="flex items-center gap-2 flex-1 max-w-[180px]">' +
@@ -412,6 +426,21 @@ let bgmWorkbenchState = {
       segs[idx].target_db = num;
       const lbl = document.getElementById('bgmSegDbVal_' + idx);
       if (lbl) lbl.textContent = num + ' dB';
+      renderBgmAuditPanel();
+    }
+
+    function onBgmSegmentTrackChange(idx, trackId) {
+      const segs = bgmWorkbenchState.config?.segments;
+      if (!segs || !segs[idx]) return;
+      segs[idx].track_id = String(trackId || '').trim();
+      renderBgmAuditPanel();
+    }
+
+    function onBgmSegmentStartSecChange(idx, sec) {
+      const segs = bgmWorkbenchState.config?.segments;
+      if (!segs || !segs[idx]) return;
+      const num = Math.max(0, Math.round(Number(sec) || 0));
+      segs[idx].track_start_ms = num * 1000;
       renderBgmAuditPanel();
     }
 

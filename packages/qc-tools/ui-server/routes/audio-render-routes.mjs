@@ -134,7 +134,7 @@ const buildBgmApiResponse = (targetProj, configOverride = null, extra = {}) => {
     projectId: targetProj,
     config: {
       ...config,
-      playlist: config.multi_track ? buildBgmPlaylist(config.tracks, config.segments, totalDurationMs, 30, config.ai_plan?.track_order || []).map(c => ({ ...c, start_ms: Math.round(c.start_frame * 1000 / 30) })) : [],
+      playlist: config.multi_track ? buildBgmPlaylist(config.tracks, config.segments, totalDurationMs, 30, config.ai_plan?.track_order || []).map(c => ({ ...c, start_ms: Math.round(c.start_frame * 1000 / 30), end_ms: Math.round(c.end_frame * 1000 / 30), trim_start_ms: Math.round((c.trim_start_frame || 0) * 1000 / 30) })) : [],
       tracks: tracksWithUrl,
       audit: computedAudit,
     },

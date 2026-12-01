@@ -171,12 +171,7 @@ function evaluateYoutubePublishReadiness(snapshotCaps) {
       continue;
     }
     const label = code === 'ja' ? '日语' : '英语';
-    const hasAudio = Boolean(publishLangAudio[code]);
     const hasSrt = Boolean(String(snapshotCaps[code] || '').trim());
-    if (!hasAudio) {
-      missingItems.push(label + '配音音频未生成');
-      if (!firstMissingForeignLang) firstMissingForeignLang = code;
-    }
     if (!hasSrt) {
       missingItems.push(label + '字幕未生成');
       if (!firstMissingForeignLang) firstMissingForeignLang = code;

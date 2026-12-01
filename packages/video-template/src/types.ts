@@ -154,7 +154,16 @@ export interface BgmTrackProp {
   fade_out_ms: number;
   segments?: BgmSegmentProp[];
   speech_windows?: BgmSpeechWindowProp[];
-  playlist?: {track_id: string; title: string; src: string; start_frame: number; end_frame: number; fade_frames: number}[];
+  playlist?: {
+    track_id: string;
+    title: string;
+    src: string;
+    start_frame: number;
+    end_frame: number;
+    fade_frames: number;
+    trim_start_frame?: number;
+    segment_label?: string;
+  }[];
 }
 
 export interface RenderPropsType {

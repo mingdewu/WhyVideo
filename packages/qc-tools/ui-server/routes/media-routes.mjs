@@ -756,26 +756,32 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       if (hasValidRange) {
         const sSec = Math.max(0, Number(Number(rawStart).toFixed(1)));
         const eSec = Number(Number(rawEnd).toFixed(1));
-        // 始终将解析出的秒数绑定为下载按钮的片段跳转指令，方便用户随后点「⬇️ 下载」时直接局部下载
-        scene.download_clip_start_sec = sSec;
-        scene.download_clip_end_sec = eSec;
-
         const localDur = Number(boundAsset?.duration_seconds || 0);
         const isForRemoteDownload = !hasBoundManualVideo
-          || /下载|原视频|原片|拉取|链接/.test(pStr)
-          || (localDur > 0 && eSec > localDur + 0.5);
+          || /下载|拉取|链接/.test(pStr);
 
         if (isForRemoteDownload) {
+          scene.download_clip_start_sec = sSec;
+          scene.download_clip_end_sec = eSec;
           delete modCopy.trim_start_sec;
           delete modCopy.trim_end_sec;
           const rangeStr = `${formatSecToMMSS(sSec)} (${sSec}s) ~ ${formatSecToMMSS(eSec)} (${eSec}s)`;
           parsed.summary = `🎯 已生成下载片段跳转指令：${rangeStr} [共 ${(eSec - sSec).toFixed(1)}s]，现在填入 URL 点击「⬇️ 下载」将只下载该片段！`;
           parsed.ai_speech_reply = `🎯 已将你的口令编译为局部下载指令：点击下方「⬇️ 下载片段 (${formatSecToMMSS(sSec)}~${formatSecToMMSS(eSec)})」按钮时，将直接从原视频跳转抓取第 ${formatSecToMMSS(sSec)}（${sSec}秒）至 ${formatSecToMMSS(eSec)}（${eSec}秒）这 ${(eSec - sSec).toFixed(1)} 秒存入本工程 assets/video 目录，不占额外内存与空间！`;
         } else {
-          scene.trim_start_sec = sSec;
-          scene.trim_end_sec = eSec;
-          modCopy.trim_start_sec = sSec;
-          modCopy.trim_end_sec = eSec;
+          delete scene.download_clip_start_sec;
+          delete scene.download_clip_end_sec;
+          const clampedEnd = (localDur > 0 && eSec > localDur) ? Number(localDur.toFixed(1)) : eSec;
+          const clampedStart = Math.min(sSec, Math.max(0, Number((clampedEnd - 0.5).toFixed(1))));
+          scene.trim_start_sec = clampedStart;
+          scene.trim_end_sec = clampedEnd;
+          modCopy.trim_start_sec = clampedStart;
+          modCopy.trim_end_sec = clampedEnd;
+          if (localDur > 0 && eSec > localDur) {
+            const note = `（本地素材总长 ${localDur.toFixed(1)}s，已自动按实际时长裁剪为 ${formatSecToMMSS(clampedStart)}~${formatSecToMMSS(clampedEnd)}）`;
+            parsed.summary = (parsed.summary || '已完成本地视频裁剪') + note;
+            parsed.ai_speech_reply = (parsed.ai_speech_reply || parsed.summary);
+          }
         }
       }
 

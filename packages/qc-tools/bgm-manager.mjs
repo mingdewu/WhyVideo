@@ -31,9 +31,9 @@ export function defaultBgmConfig() {
     ai_plan: null,
     tracks: [],
     settings: {
-      base_volume_db: -16,
+      base_volume_db: -12,
       ducking_enabled: true,
-      ducking_db: -8,
+      ducking_db: -4,
       attack_ms: 180,
       release_ms: 420,
       fade_in_ms: 1200,
@@ -73,7 +73,12 @@ export function normalizeBgmSegments(segments = [], totalDurationMs = 0) {
       }
       const energyRaw = String(seg?.energy || 'medium').toLowerCase();
       const energy = ['low', 'medium', 'high'].includes(energyRaw) ? energyRaw : 'medium';
-      const defaultDb = energy === 'high' ? -14 : energy === 'low' ? -19 : -16;
+      const defaultDb = energy === 'high' ? -10 : energy === 'low' ? -14 : -12;
+      const trackId = String(seg?.track_id || '').trim();
+      const trackStartRaw = Number(seg?.track_start_ms);
+      const trackStartMs = Number.isFinite(trackStartRaw) && trackStartRaw > 0 ? Math.round(trackStartRaw) : 0;
+      const fadeRaw = Number(seg?.fade_ms);
+      const hasFade = seg?.fade_ms !== undefined && seg?.fade_ms !== null && Number.isFinite(fadeRaw) && fadeRaw >= 0;
       return {
         segment_id: String(seg?.segment_id || `seg_${String(idx + 1).padStart(2, '0')}`),
         label: String(seg?.label || `章节 ${idx + 1}`).trim() || `章节 ${idx + 1}`,
@@ -82,6 +87,8 @@ export function normalizeBgmSegments(segments = [], totalDurationMs = 0) {
         mood: String(seg?.mood || '沉稳叙事').trim() || '沉稳叙事',
         energy,
         target_db: clampNumber(seg?.target_db, -36, 0, defaultDb),
+        ...(trackId ? { track_id: trackId, track_start_ms: trackStartMs } : (trackStartMs > 0 ? { track_start_ms: trackStartMs } : {})),
+        ...(hasFade ? { fade_ms: Math.round(fadeRaw) } : {}),
         music_style_hint: String(seg?.music_style_hint || '').trim(),
         reason: String(seg?.reason || '').trim(),
       };
@@ -790,11 +797,42 @@ export function mergeSpeechWindows(captions = [], fps = 30, mergeGapMs = 250) {
 export function buildBgmPlaylist(tracks, segments, totalMs, fps = 30, aiOrder = []) {
   const usable = tracks.filter(t => t.src && Number(t.duration_ms) > 4000);
   if (!usable.length || totalMs <= 0) return [];
+  const validOrder = aiOrder.map(id => usable.find(t => t.track_id === id)).filter(Boolean);
+  const hasSegmentTracks = Array.isArray(segments) && segments.some(s => s?.track_id && usable.some(t => t.track_id === s.track_id));
+
+  if (hasSegmentTracks) {
+    const normalizedSegs = normalizeBgmSegments(segments, totalMs);
+    return normalizedSegs.map((seg, i) => {
+      const track = usable.find(t => t.track_id === seg.track_id) || validOrder[0] || usable[0];
+      const rawTrim = Math.max(0, Math.round(Number(seg.track_start_ms) || 0));
+      const maxTrim = Math.max(0, Number(track.duration_ms) - 1000);
+      const trimStartMs = Math.min(rawTrim, maxTrim);
+      const segDur = Math.max(1, seg.end_ms - seg.start_ms);
+      const prevDur = i > 0 ? Math.max(1, normalizedSegs[i - 1].end_ms - normalizedSegs[i - 1].start_ms) : segDur;
+      const requestedFade = Number.isFinite(Number(seg.fade_ms)) ? Math.max(0, Math.round(Number(seg.fade_ms))) : 1500;
+      const fadeMs = normalizedSegs.length === 1 ? 0 : Math.min(requestedFade, Math.floor(segDur / 2));
+      const overlapMs = i === 0 ? 0 : Math.min(fadeMs, Math.floor(prevDur / 2));
+      const clipStartMs = i === 0 ? seg.start_ms : Math.max(0, seg.start_ms - overlapMs);
+      const clipEndMs = Math.min(totalMs, seg.end_ms);
+      const start_frame = Math.round(clipStartMs * fps / 1000);
+      const end_frame = Math.max(start_frame + 1, Math.round(clipEndMs * fps / 1000));
+      return {
+        track_id: track.track_id,
+        title: track.title,
+        src: track.src,
+        start_frame,
+        end_frame,
+        trim_start_frame: Math.round(trimStartMs * fps / 1000),
+        fade_frames: Math.round(fadeMs * fps / 1000),
+        segment_label: seg.label,
+      };
+    });
+  }
+
   const result = [];
   const used = new Map();
   let start = 0;
   let orderIndex = 0;
-  const validOrder = aiOrder.map(id => usable.find(t => t.track_id === id)).filter(Boolean);
   const overlap = 2000;
   while (start < totalMs) {
     const seg = segments.find(s => start >= s.start_ms && start < s.end_ms) || segments[segments.length - 1];
