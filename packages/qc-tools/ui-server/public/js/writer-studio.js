@@ -434,10 +434,32 @@
       }
     }
 
+    function recommendWriterChapterCount(durationMin) {
+      const d = Number(durationMin);
+      if (!Number.isFinite(d) || d <= 0) return 6;
+      const clamped = Math.min(60, Math.max(3, d));
+      if (clamped <= 6) return 2;
+      if (clamped <= 10) return 3;
+      if (clamped <= 15) return 4;
+      if (clamped <= 22) return 5;
+      if (clamped <= 32) return 6;
+      return 7;
+    }
+
+    function onWriterDurationInputChange(val) {
+      const chInput = document.getElementById('wInputChapterCount');
+      if (!chInput) return;
+      const d = parseInt(val, 10);
+      if (Number.isFinite(d) && d > 0) {
+        chInput.value = String(recommendWriterChapterCount(d));
+      }
+    }
+
     async function aiGenerateBrief() {
       const title = document.getElementById('wInputTitle').value.trim();
       const materials = document.getElementById('wInputMaterials').value.trim();
       const duration = parseInt(document.getElementById('wInputDuration').value, 10) || 25;
+      const plannedChapterCount = parseInt(document.getElementById('wInputChapterCount').value, 10) || recommendWriterChapterCount(duration);
       const model = document.getElementById('wInputModel').value;
       const btn = document.getElementById('btnAiBrief');
 
@@ -467,6 +489,7 @@
             title,
             materials,
             durationMinutes: duration,
+            plannedChapterCount,
             model,
             apiKey: visualConfig.apiKey,
             baseUrl: visualConfig.baseUrl,
@@ -485,6 +508,7 @@
           document.getElementById('wBriefShortAnswer').value = data.brief.short_answer || '';
           document.getElementById('wBriefScope').value = data.brief.scope?.time_range || '';
           document.getElementById('wBriefTaboos').value = (data.brief.taboos_and_exclusions || []).join('、');
+          if (data.brief.target_duration_minutes) document.getElementById('wInputDuration').value = data.brief.target_duration_minutes;
           if (data.brief.planned_chapter_count) document.getElementById('wInputChapterCount').value = data.brief.planned_chapter_count;
           writerData.materials = data.researchedMaterials || materials || writerData.materials;
           setWriterPersistenceStatus('saved');
@@ -673,7 +697,7 @@
       const btn = document.getElementById('btnAiOutline');
       const task = startWriterAiTask(3, btn, {
         loadingLabel: '正在规划大纲...',
-        statusMessage: '📑 正在依据核验证据卡规划 5~7 章因果大纲，请稍候...',
+        statusMessage: '📑 正在依据核验证据卡按目标时长规划因果大纲，请稍候...',
         toastMessage: '📑 正在规划大纲，请稍候...',
         restoreHtml: '<span>🤖 基于证据卡生成大纲</span>',
       });
@@ -770,6 +794,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             chapterNumber: chapterNo,
+            brief: readWriterBriefFromForm(),
             outline,
             evidenceCards: writerData.evidenceCards || [],
             model,

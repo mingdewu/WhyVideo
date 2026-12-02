@@ -20,6 +20,7 @@ import {
   saveProjectWriterPromptPreset,
   resetProjectWriterPromptPreset,
   renderWriterPrompt,
+  computeScriptLengthBudget,
 } from '../../writer-prompts.mjs';
 import {
   listScriptSnapshots,
@@ -32,7 +33,11 @@ import {
 /**
  * 针对总—分—总结构，基于大纲与各章核心内容独立合成完整的开篇（opening）与统筹终局（ending）。
  */
-async function synthesizeOpeningAndEnding({ title, brief, outline, chapters, modelOptions }) {
+async function synthesizeOpeningAndEnding({ title, brief, outline, chapters, modelOptions, budget }) {
+  const effectiveBudget = budget || computeScriptLengthBudget({
+    durationMinutes: brief?.target_duration_minutes,
+    chapterCount: Array.isArray(chapters) && chapters.length ? chapters.length : brief?.planned_chapter_count,
+  });
   const outlineByNumber = new Map(
     (Array.isArray(outline?.chapters) ? outline.chapters : []).map((ch, idx) => [
       Number(ch?.chapter_number || idx + 1),
@@ -54,8 +59,8 @@ async function synthesizeOpeningAndEnding({ title, brief, outline, chapters, mod
 
   const sys = `你是知识型长视频总编审，专精【总—分—总】结构的纯口播开篇与终局统领写作。
 请严格依据提供的全片总论点与各分章摘要，撰写可直接用于真人配音（TTS）的完整开篇（opening）与完整收尾（ending）：
-1. opening（300~450 中文字）：先用日常反差或常见误区抓住观众，再直接亮出全片总论点与各分章原因路线图，让观众开篇即看懂全片结构。
-2. ending（300~500 中文字）：严禁只写一两句空洞总结！必须按逻辑主线逐条回收前面全部正文章节拆解出的核心原因，说明它们如何共同拼出总标题“为什么”的答案，最后用 1~2 句有力、不鸡汤的结论干净收束。
+1. opening（${effectiveBudget.openingWordRange} 中文字）：先用日常反差或常见误区抓住观众，再直接亮出全片总论点与各分章原因路线图，让观众开篇即看懂全片结构。
+2. ending（${effectiveBudget.endingWordRange} 中文字）：严禁只写一两句空洞总结！必须按逻辑主线逐条回收前面全部正文章节拆解出的核心原因，说明它们如何共同拼出总标题“为什么”的答案，最后用 1~2 句有力、不鸡汤的结论干净收束。
 3. 严禁泄露制作/审稿元话语（如“现有卡库”“现有证据卡”“正式制作前”“待补证”“待核验原文”“等这些资料补上”），严禁新增任何正文未出现的新事实或数据。
 4. 严禁出现章节标题、Markdown 符号（# / **）或分隔线。必须且仅输出合法 JSON：{"opening": "...", "ending": "..."}`;
 
@@ -336,7 +341,7 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
   // 0.8 AI 生成立项 Brief (半自动智能考证：缺资料则自动调查补充，绝不生硬拦截)
   if (req.method === 'POST' && pathname === '/api/writer/ai/generate-brief') {
     const body = await readBody(req);
-    const { title, durationMinutes = 25, model, apiKey, baseUrl } = body;
+    const { title, durationMinutes = 25, plannedChapterCount, model, apiKey, baseUrl } = body;
     let materials = body.materials?.trim() || getWriterProjectData(queryProject).materials.trim();
     if (!title) {
       res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -348,17 +353,26 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       researchedMaterials = materials;
       saveWriterProjectData(queryProject, 'materials', materials);
     }
+    const budget = computeScriptLengthBudget({
+      durationMinutes,
+      chapterCount: plannedChapterCount,
+    });
     const sys = renderWriterPrompt(paths.projectDir, 'W2_brief', {
       title,
-      duration_minutes: durationMinutes,
+      duration_minutes: budget.durationMinutes,
+      planned_chapter_count: budget.chapterCount,
+      estimated_word_count: budget.totalTargetWords,
       materials,
     });
-    const user = `【视频题目】：${title}\n【预期时长】：${durationMinutes} 分钟\n【参考考证资料】：\n${materials}`;
+    const user = `【视频题目】：${title}\n【预期时长】：${budget.durationMinutes} 分钟（目标总字数约 ${budget.totalTargetWords} 字，规划 ${budget.chapterCount} 章，单章约 ${budget.chapterWordRange} 字）\n【参考考证资料】：\n${materials}`;
     const aiText = await callOpenRouterText(sys, user, { model, apiKey, baseUrl, maxTokens: 2500 });
     const parsed = extractJsonFromText(aiText);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       parsed.project_id = queryProject;
       if (!parsed.title) parsed.title = title;
+      parsed.target_duration_minutes = budget.durationMinutes;
+      parsed.planned_chapter_count = budget.chapterCount;
+      parsed.estimated_word_count = budget.totalTargetWords;
       saveWriterProjectData(queryProject, 'brief', parsed);
       if (!researchedMaterials) saveWriterProjectData(queryProject, 'materials', materials);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -463,13 +477,21 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       return res.end(JSON.stringify({ ok: false, error: '没有自动核验或人工复核通过的证据卡；请先处理待人工复核候选，再生成大纲' }));
     }
 
+    const budget = computeScriptLengthBudget({
+      durationMinutes: brief?.target_duration_minutes,
+      chapterCount: brief?.planned_chapter_count,
+    });
     const briefJson = JSON.stringify(brief, null, 2);
     const evidenceCardsJson = JSON.stringify(approvedEvidenceCards, null, 2);
     const sys = renderWriterPrompt(paths.projectDir, 'W4_outline', {
       brief_json: briefJson,
       evidence_cards_json: evidenceCardsJson,
+      duration_minutes: budget.durationMinutes,
+      estimated_word_count: budget.totalTargetWords,
+      planned_chapter_count: budget.chapterCount,
+      chapter_word_range: budget.chapterWordRange,
     });
-    const user = `【立项 Brief】\n${briefJson}\n\n【可用证据卡列表】\n${evidenceCardsJson}\n\n核心要求：\n1. 每一章必须正面回答总标题“为什么”的一条具体原因（在 direct_reason_to_title 中用“因为……”写明），严禁按纯时间线编年史排章节，严禁把单纯的历史争议八卦或反方向的道德升华单独列为一章；\n2. 全片章节需同时覆盖【内在驱动原因】与【外部成立条件/真实边界】；\n3. 每章的 supporting_evidence_ids 必须引用上面实际存在且支持本章论点的证据卡。unverified_fact 只能作为待调查线索，不得写成已核实的章节结论。`;
+    const user = `【立项 Brief】\n${briefJson}\n\n【可用证据卡列表】\n${evidenceCardsJson}\n\n核心要求：\n1. 每一章必须正面回答总标题“为什么”的一条具体原因（在 direct_reason_to_title 中用“因为……”写明），严禁按纯时间线编年史排章节，严禁把单纯的历史争议八卦或反方向的道德升华单独列为一章；\n2. 全片章节需同时覆盖【内在驱动原因】与【外部成立条件/真实边界】；\n3. 严格按目标时长 ${budget.durationMinutes} 分钟（全片约 ${budget.totalTargetWords} 字）规划，chapters 数组必须严格包含 ${budget.chapterCount} 个章节（每章预算约 ${budget.chapterWordRange} 字）；\n4. 每章的 supporting_evidence_ids 必须引用上面实际存在且支持本章论点的证据卡。unverified_fact 只能作为待调查线索，不得写成已核实的章节结论。`;
     const aiText = await callOpenRouterText(sys, user, { model, apiKey, baseUrl, maxTokens: 4000 });
     let outline = extractJsonFromText(aiText);
     if (outline && !outline.chapters && outline.outline && Array.isArray(outline.outline.chapters)) {
@@ -594,6 +616,14 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       ? `下一章（第${chNum + 1}章《${nextOutlineCh.chapter_title || ''}》）将探讨子问题：「${nextOutlineCh.sub_question || ''}」（直接原因：${nextOutlineCh.direct_reason_to_title || nextOutlineCh.mechanism_or_background_summary || ''}）。请在本章第4段小结完本章原因后，用一句因果递进设问自然引出下一章，严禁提前抢写下一章的具体案例。`
       : `本章已是全片最后一个正文章节。请在第4段钉死本章这一层原因与边界，并顺滑交接给全片终局结尾（${outline?.single_ending_plan?.revisit_core_question || outline?.single_ending_plan?.final_takeaway || '汇总回扣全片核心原因'}），严禁在本章内单独写长篇大结局。`;
 
+    const chapterCount = Array.isArray(outline?.chapters) && outline.chapters.length
+      ? outline.chapters.length
+      : brief?.planned_chapter_count;
+    const budget = computeScriptLengthBudget({
+      durationMinutes: brief?.target_duration_minutes,
+      chapterCount,
+    });
+
     const sys = renderWriterPrompt(paths.projectDir, 'W5_chapter', {
       title: videoTitle,
       core_question: coreQuestion,
@@ -608,6 +638,13 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       supporting_evidence_ids_json: JSON.stringify(supportingIds),
       target_chapter_json: targetChapterJson,
       evidence_cards_json: evidenceCardsJson,
+      duration_minutes: budget.durationMinutes,
+      estimated_word_count: budget.totalTargetWords,
+      chapter_count: budget.chapterCount,
+      chapter_target_words: budget.chapterTargetWords,
+      chapter_min_words: budget.chapterMinWords,
+      chapter_max_words: budget.chapterMaxWords,
+      chapter_word_range: budget.chapterWordRange,
     });
     const user = [
       `【全片总标题】${videoTitle}`,
@@ -619,6 +656,7 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       `【本章必须讲透并钉死的直接原因】\n${directReason}`,
       `【下一章引出方向】\n${nextChapterContext}`,
       `【本章可用证据卡】\n${evidenceCardsJson}`,
+      `【篇幅硬预算（必须严格遵守）】\n全片目标时长 ${budget.durationMinutes} 分钟（总字数约 ${budget.totalTargetWords} 字，共 ${budget.chapterCount} 章）。本章正文请严格控制在 ${budget.chapterWordRange} 中文字（目标约 ${budget.chapterTargetWords} 字），宁精勿水，严禁超出 ${budget.chapterMaxWords} 字。`,
       '写作铁律：1. 严围绕本章直接原因展开，所有案例故事只为证明该条原因服务，严禁左扯右扯偏离主线；2. 第4段必须先用一句话钉死“这就是总标题问题的第X层原因”，再顺滑搭桥引出下一章；3. 依据给出的卡片写作，保留事实限定条件，仅在 used_evidence_ids 中列出实际引用的卡片编号。unverified_fact 只能以待核查线索呈现，不得写成已核实事实。',
     ].filter(Boolean).join('\n\n');
     const aiText = await callOpenRouterText(sys, user, { model, apiKey, baseUrl, maxTokens: 4000 });
@@ -691,20 +729,26 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       }));
     }
 
+    const brief = { ...(stored.brief || {}), ...(body.brief || {}) };
+    const budget = computeScriptLengthBudget({
+      durationMinutes: brief?.target_duration_minutes,
+      chapterCount: chapterNumbers.length,
+    });
+
     const savedOpening = String(stored.finalScript?.script_segments?.opening || '').trim();
     const savedEnding = String(stored.finalScript?.script_segments?.ending || '').trim();
-    const hasSavedOpening = savedOpening.length >= 120;
-    const hasSavedEnding = savedEnding.length >= 120;
+    const hasSavedOpening = savedOpening.length >= budget.openingRepairThreshold;
+    const hasSavedEnding = savedEnding.length >= budget.endingRepairThreshold;
     const openingRef = [
       outline.opening_hook?.opening_question,
-      outline.opening_hook?.immediate_short_answer || stored.brief?.short_answer,
+      outline.opening_hook?.immediate_short_answer || brief?.short_answer,
     ].filter(Boolean).join('\n');
     const endingRef = [
       outline.single_ending_plan?.revisit_core_question,
       outline.single_ending_plan?.final_takeaway,
     ].filter(Boolean).join('\n');
 
-    const briefJson = JSON.stringify(stored.brief || {}, null, 2);
+    const briefJson = JSON.stringify(brief, null, 2);
     const outlineJson = JSON.stringify(outline, null, 2);
     const chaptersJson = JSON.stringify(chapters, null, 2);
     const evidenceCardsJson = JSON.stringify(evidenceCards, null, 2);
@@ -713,22 +757,28 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       outline_json: outlineJson,
       chapters_json: chaptersJson,
       evidence_cards_json: evidenceCardsJson,
+      duration_minutes: budget.durationMinutes,
+      estimated_word_count: budget.totalTargetWords,
+      total_word_range: budget.totalWordRange,
+      opening_word_range: budget.openingWordRange,
+      ending_word_range: budget.endingWordRange,
     });
     const user = [
       `【立项 Brief（全片核心设问与总因果结论）】\n${briefJson}`,
       `【大纲结构】\n${outlineJson}`,
       hasSavedOpening
         ? `【现有开篇导引（对应 script_segments.opening，须确保符合总—分—总开篇要求并点出全片原因路线图）】\n${savedOpening}`
-        : (openingRef ? `【开篇提纲参考（仅作要点参考，请据此写作 300~450 字完整纯口播开篇 opening）】\n${openingRef}` : ''),
+        : (openingRef ? `【开篇提纲参考（仅作要点参考，请据此写作 ${budget.openingWordRange} 字完整纯口播开篇 opening）】\n${openingRef}` : ''),
       `【全部正文章节稿（对应 script_segments.chapters）】\n${chaptersJson}`,
       hasSavedEnding
         ? `【现有终局结尾（对应 script_segments.ending，须统筹回扣全片所有分章核心原因）】\n${savedEnding}`
-        : (endingRef ? `【结尾提纲参考（仅作要点参考，请据此扩写为 300~500 字统筹全片的完整终局收尾 ending）】\n${endingRef}` : ''),
+        : (endingRef ? `【结尾提纲参考（仅作要点参考，请据此扩写为 ${budget.endingWordRange} 字统筹全片的完整终局收尾 ending）】\n${endingRef}` : ''),
       `【完整证据卡与出处】\n${evidenceCardsJson}`,
       '请严格执行【总—分—总结构定稿 + 跨章去重与去伪结尾】：',
-      '1. 【总起开篇（300~450 字）】：opening 抛出反差后，必须明确点出全片核心总论点与各分章原因路线图；若开篇与第1章开头有重复铺垫，保留 opening 中的总答案，删去第1章开头的重复铺垫！',
+      `1. 【总起开篇（${budget.openingWordRange} 字）】：opening 抛出反差后，必须明确点出全片核心总论点与各分章原因路线图；若开篇与第1章开头有重复铺垫，保留 opening 中的总答案，删去第1章开头的重复铺垫！`,
       '2. 【分述主线与章间因果桥】：紧扣全片总论点，删掉机械报数腔和中间章节末尾的重复伪结尾，保留并顺滑衔接自然过渡句。',
-      '3. 【总收结尾（300~500 字，严禁一句敷衍）】：ending 必须按主线逐条回收全部正文章节拆解出的核心原因，说明它们如何共同回答总标题的“为什么”，严禁写成空洞鸡汤或只写一两句概括，严禁新增无证据支持的事实。',
+      `3. 【总收结尾（${budget.endingWordRange} 字，严禁一句敷衍）】：ending 必须按主线逐条回收全部正文章节拆解出的核心原因，说明它们如何共同回答总标题的“为什么”，严禁写成空洞鸡汤或只写一两句概括，严禁新增无证据支持的事实。`,
+      `4. 【全片总字数预算】：全片（opening + chapters + ending）总字数应控制在 ${budget.totalWordRange} 中文字（目标约 ${budget.totalTargetWords} 字 / ${budget.durationMinutes} 分钟），若各章合并后超出预算，须在保留核心因果链与关键实证的前提下主动精简冗余，不得超出预算上限。`,
     ].filter(Boolean).join('\n\n');
     const aiText = await callOpenRouterText(sys, user, { model, apiKey, baseUrl, maxTokens: 16384 });
     let finalScript = extractJsonFromText(aiText);
@@ -770,23 +820,24 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
 
     const curOpening = String(finalScript?.script_segments?.opening || '').trim();
     const curEnding = String(finalScript?.script_segments?.ending || '').trim();
-    const needsOpening = useDraftMerge || curOpening.length < 120;
-    const needsEnding = useDraftMerge || curEnding.length < 150;
+    const needsOpening = useDraftMerge || curOpening.length < budget.openingRepairThreshold;
+    const needsEnding = useDraftMerge || curEnding.length < budget.endingRepairThreshold;
     if (needsOpening || needsEnding) {
       const synth = await synthesizeOpeningAndEnding({
-        title: outline.title || stored.brief?.title || queryProject,
-        brief: stored.brief,
+        title: outline.title || brief?.title || queryProject,
+        brief,
         outline,
         chapters: finalScript.script_segments.chapters,
         modelOptions: { model, apiKey, baseUrl },
+        budget,
       });
       if (needsOpening) {
-        finalScript.script_segments.opening = synth.opening.length >= 120
+        finalScript.script_segments.opening = synth.opening.length >= budget.openingRepairThreshold
           ? synth.opening
-          : (curOpening || savedOpening || outline.opening_hook?.immediate_short_answer || stored.brief?.short_answer || '');
+          : (curOpening || savedOpening || outline.opening_hook?.immediate_short_answer || brief?.short_answer || '');
       }
       if (needsEnding) {
-        finalScript.script_segments.ending = synth.ending.length >= 150
+        finalScript.script_segments.ending = synth.ending.length >= budget.endingRepairThreshold
           ? synth.ending
           : (curEnding || savedEnding || [outline.single_ending_plan?.revisit_core_question, outline.single_ending_plan?.final_takeaway].filter(Boolean).join('\n\n') || '');
       }

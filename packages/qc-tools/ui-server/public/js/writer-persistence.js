@@ -33,7 +33,7 @@ let savedFinalScriptText = '';
       try {
         const res = await fetch('/api/writer/ai/finalize-script?project=' + encodeURIComponent(projectId), {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ outline: writerData?.outline, chapters: writerData?.chapters || [], evidenceCards: writerData?.evidenceCards || [], model: document.getElementById('wInputModel').value, apiKey: visualConfig.apiKey, baseUrl: visualConfig.baseUrl }),
+          body: JSON.stringify({ brief: readWriterBriefFromForm(), outline: writerData?.outline, chapters: writerData?.chapters || [], evidenceCards: writerData?.evidenceCards || [], model: document.getElementById('wInputModel').value, apiKey: visualConfig.apiKey, baseUrl: visualConfig.baseUrl }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok || !data.finalScript) throw new Error(data.error || `HTTP ${res.status || '异常'}`);

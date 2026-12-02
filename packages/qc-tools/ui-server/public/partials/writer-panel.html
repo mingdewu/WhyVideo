@@ -5,11 +5,11 @@
     <div class="card p-2.5 rounded-2xl border border-accent-line shrink-0">
       <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-line">
         <div class="flex items-center gap-2">
-          <span class="px-2.5 py-0.5 rounded-full text-xs font-black bg-accent-soft text-accent border border-accent-line" title="遵循知识型纪录片规范 · 零编造 · 证据卡核验 · 5~7章大纲 · 四段式单章受控撰写 · 单一终局结尾">
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-black bg-accent-soft text-accent border border-accent-line" title="遵循知识型纪录片规范 · 零编造 · 证据卡核验 · 多章大纲 · 四段式单章受控撰写 · 单一终局结尾">
             ✍️ 文案策划工作流
           </span>
           <span class="hidden xl:inline text-[11px] text-ink-muted">
-            零编造 · 证据卡核验 · 5~7章大纲 · 四段式单章 · 单一终局结尾
+            零编造 · 证据卡核验 · 多章大纲 · 四段式单章 · 单一终局结尾
           </span>
         </div>
         <div class="flex items-center gap-2 text-xs flex-wrap">
@@ -133,12 +133,12 @@
           <div class="grid grid-cols-2 gap-2">
             <div>
               <label class="block text-[11px] text-ink-muted mb-1">⏱️ 目标时长 (分钟)</label>
-              <input type="number" id="wInputDuration" value="25" min="5" max="60"
+              <input type="number" id="wInputDuration" value="25" min="3" max="60" oninput="onWriterDurationInputChange(this.value)"
                 class="w-full bg-input text-ink font-mono text-xs px-2.5 py-1.5 rounded-lg border border-line focus:outline-none focus:border-ink" />
             </div>
             <div>
               <label class="block text-[11px] text-ink-muted mb-1">📑 规划章节数</label>
-              <input type="number" id="wInputChapterCount" value="6" min="5" max="7"
+              <input type="number" id="wInputChapterCount" value="6" min="2" max="8"
                 class="w-full bg-input text-ink font-mono text-xs px-2.5 py-1.5 rounded-lg border border-line focus:outline-none focus:border-ink" />
             </div>
           </div>
@@ -437,10 +437,10 @@
               class="w-full bg-input text-ink-secondary text-xs px-3 py-1.5 rounded-lg border border-line focus:outline-none focus:border-ink"></textarea>
           </div>
 
-          <!-- 5~7 章列表容器 -->
+          <!-- 多章列表容器 -->
           <div class="flex-1 min-h-0 flex flex-col space-y-1">
             <div class="flex items-center justify-between text-xs font-bold text-ink-secondary px-1 shrink-0">
-              <span>📚 章节规划列表 (严格 5~7 章)：</span>
+              <span>📚 章节规划列表 (按目标时长规划章节)：</span>
               <span id="wOutlineChapterCountBadge" class="text-[10px] text-accent font-mono">0 章</span>
             </div>
             <div id="wOutlineChaptersList" class="space-y-2.5 flex-1 min-h-0 overflow-y-auto pr-1">

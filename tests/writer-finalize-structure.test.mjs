@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import { getPaths } from '../packages/qc-tools/ui-server/lib/config.mjs';
-import { WRITER_PROMPT_REGISTRY, validateWriterPromptTemplate } from '../packages/qc-tools/writer-prompts.mjs';
+import {
+  WRITER_PROMPT_REGISTRY,
+  validateWriterPromptTemplate,
+  computeScriptLengthBudget,
+} from '../packages/qc-tools/writer-prompts.mjs';
 import { handleWriterRoutes } from '../packages/qc-tools/ui-server/routes/writer-routes.mjs';
 
 const options = { model: 'mock', apiKey: 'test', baseUrl: 'https://llm.example.test/v1' };
@@ -134,7 +138,8 @@ test('WRITER_PROMPT_REGISTRY enforces 总—分—总 structure and prevents sta
   assert.match(WRITER_PROMPT_REGISTRY.W5_chapter.raw_template, /总—分—总/);
   assert.match(WRITER_PROMPT_REGISTRY.W5_chapter.raw_template, /克制边界，严禁防御性免责反客为主/);
   assert.match(WRITER_PROMPT_REGISTRY.W6_finalize.raw_template, /总—分—总/);
-  assert.match(WRITER_PROMPT_REGISTRY.W6_finalize.raw_template, /300~500/);
+  assert.match(WRITER_PROMPT_REGISTRY.W6_finalize.raw_template, /\{\{ending_word_range\}\}/);
+  assert.match(WRITER_PROMPT_REGISTRY.W6_finalize.raw_template, /\{\{total_word_range\}\}/);
 });
 
 test('finalize-script happy path uses 16384 max_tokens, does not feed outline blurb as existing ending, and keeps complete opening/ending', async () => {
@@ -256,4 +261,181 @@ test('finalize-script repairs hollow short ending while preserving valid opening
       assert.equal(res.body.finalScript.script_segments.ending, repairedEnding);
     }
   );
+});
+
+async function callWriterRoute(pathname, projectId, paths, bodyPayload) {
+  const req = Readable.from([Buffer.from(JSON.stringify({ ...options, ...bodyPayload }))]);
+  req.method = 'POST';
+  let result;
+  const res = {
+    writeHead(status) {
+      this.status = status;
+    },
+    end(body) {
+      result = JSON.parse(body);
+    },
+  };
+  await handleWriterRoutes(req, res, {
+    url: new URL(`http://localhost${pathname}`),
+    pathname,
+    queryProject: projectId,
+    paths,
+  });
+  return { status: res.status, body: result };
+}
+
+test('computeScriptLengthBudget scales chapters and per-chapter word budgets for short vs long videos', () => {
+  const b8 = computeScriptLengthBudget({ durationMinutes: 8 });
+  assert.equal(b8.durationMinutes, 8);
+  assert.equal(b8.chapterCount, 3);
+  assert.equal(b8.totalTargetWords, 1920);
+  assert.ok(b8.chapterTargetWords < 600);
+
+  const b10Custom = computeScriptLengthBudget({ durationMinutes: 10, chapterCount: 4 });
+  assert.equal(b10Custom.durationMinutes, 10);
+  assert.equal(b10Custom.chapterCount, 4);
+  assert.equal(b10Custom.totalTargetWords, 2400);
+  assert.ok(b10Custom.chapterTargetWords < 550);
+
+  const b25 = computeScriptLengthBudget({ durationMinutes: 25 });
+  assert.equal(b25.chapterCount, 6);
+  assert.equal(b25.totalTargetWords, 6000);
+});
+
+test('short-video duration and chapter count propagate through brief, outline, write-chapter, and finalize-script', async () => {
+  const projectId = `why_test_short_${process.pid}_${Date.now()}`;
+  const paths = getPaths(projectId);
+  const previousFetch = globalThis.fetch;
+  const requests = [];
+  const sample = makeSampleProjectData();
+
+  fs.mkdirSync(paths.dataDir, { recursive: true });
+  fs.writeFileSync(paths.materialsPath, '测试参考资料内容。');
+  fs.writeFileSync(paths.evidencePath, JSON.stringify(sample.evidenceCards));
+
+  const shortBudget = computeScriptLengthBudget({ durationMinutes: 8, chapterCount: 3 });
+
+  const replies = [
+    // 1. generate-brief (model tries to return 25 / 6 / 6500, backend must enforce 8 / 3 / 1920)
+    {
+      content: JSON.stringify({
+        project_id: projectId,
+        title: sample.brief.title,
+        core_question: sample.brief.core_question,
+        short_answer: sample.brief.short_answer,
+        target_duration_minutes: 25,
+        estimated_word_count: 6500,
+        planned_chapter_count: 6,
+      }),
+    },
+    // 2. build-outline
+    {
+      content: JSON.stringify({
+        project_id: projectId,
+        title: sample.brief.title,
+        opening_hook: sample.outline.opening_hook,
+        chapters: [
+          ...sample.outline.chapters,
+          {
+            chapter_number: 3,
+            chapter_title: '制度预算与长期投入',
+            sub_question: '钱是怎么保证持续投入的？',
+            direct_reason_to_title: '因为稳定预算支撑了日常维护与备件库存。',
+            supporting_evidence_ids: ['EV-001'],
+          },
+        ],
+        single_ending_plan: sample.outline.single_ending_plan,
+      }),
+    },
+    // 3. write-chapter (chapter 1)
+    {
+      content: JSON.stringify({
+        chapter_number: 1,
+        chapter_title: '夜间窗口期的预防性检修机制',
+        sections: {
+          '1_question_or_contradiction': '第一段问题引入。',
+          '2_mechanism_or_background': '第二段机制拆解。',
+          '3_sourced_concrete_examples': '第三段具体案例。',
+          '4_mini_summary_and_transition': '第四段小结过渡。',
+        },
+        used_evidence_ids: ['EV-001'],
+      }),
+    },
+    // 4. finalize-script
+    {
+      content: JSON.stringify({
+        project_id: projectId,
+        title: sample.brief.title,
+        script_segments: {
+          opening: '短片开篇正文内容，足够长以通过最小阈值校验。'.repeat(8),
+          chapters: [
+            { chapter_number: 1, chapter_title: 'c1', narration_text: '第一章正文。' },
+            { chapter_number: 2, chapter_title: 'c2', narration_text: '第二章正文。' },
+            { chapter_number: 3, chapter_title: 'c3', narration_text: '第三章正文。' },
+          ],
+          ending: '短片结尾正文内容，足够长以通过最小阈值校验。'.repeat(8),
+        },
+      }),
+    },
+  ];
+
+  try {
+    globalThis.fetch = async (_url, init) => {
+      requests.push(JSON.parse(init.body));
+      const reply = replies.shift();
+      assert.ok(reply, 'unexpected model call');
+      return Response.json({
+        choices: [{ message: { content: reply.content }, finish_reason: 'stop' }],
+      });
+    };
+
+    const briefRes = await callWriterRoute('/api/writer/ai/generate-brief', projectId, paths, {
+      title: sample.brief.title,
+      durationMinutes: 8,
+      plannedChapterCount: 3,
+    });
+    assert.equal(briefRes.status, 200);
+    assert.equal(briefRes.body.brief.target_duration_minutes, 8);
+    assert.equal(briefRes.body.brief.planned_chapter_count, 3);
+    assert.equal(briefRes.body.brief.estimated_word_count, shortBudget.totalTargetWords);
+    assert.match(requests[0].messages[0].content, /8 分钟/);
+    assert.match(requests[0].messages[0].content, /3 章/);
+
+    const outlineRes = await callWriterRoute('/api/writer/ai/build-outline', projectId, paths, {
+      brief: briefRes.body.brief,
+      evidenceCards: sample.evidenceCards,
+    });
+    assert.equal(outlineRes.status, 200);
+    assert.match(requests[1].messages[0].content, /严格规划 3 章/);
+    assert.match(requests[1].messages[1].content, new RegExp(shortBudget.chapterWordRange));
+
+    const chRes = await callWriterRoute('/api/writer/ai/write-chapter', projectId, paths, {
+      chapterNumber: 1,
+      brief: briefRes.body.brief,
+      outline: outlineRes.body.outline,
+      evidenceCards: sample.evidenceCards,
+    });
+    assert.equal(chRes.status, 200);
+    assert.match(requests[2].messages[0].content, new RegExp(shortBudget.chapterWordRange));
+    assert.doesNotMatch(requests[2].messages[0].content, /800-1400/);
+    assert.match(requests[2].messages[1].content, /篇幅硬预算/);
+
+    const finalRes = await callWriterRoute('/api/writer/ai/finalize-script', projectId, paths, {
+      brief: briefRes.body.brief,
+      outline: outlineRes.body.outline,
+      chapters: [
+        { chapter_number: 1, full_chapter_narration: '第一章。' },
+        { chapter_number: 2, full_chapter_narration: '第二章。' },
+        { chapter_number: 3, full_chapter_narration: '第三章。' },
+      ],
+      evidenceCards: sample.evidenceCards,
+    });
+    assert.equal(finalRes.status, 200);
+    assert.match(requests[3].messages[0].content, new RegExp(shortBudget.totalWordRange));
+    assert.match(requests[3].messages[0].content, new RegExp(shortBudget.openingWordRange));
+    assert.match(requests[3].messages[0].content, new RegExp(shortBudget.endingWordRange));
+  } finally {
+    globalThis.fetch = previousFetch;
+    fs.rmSync(paths.projectDir, { recursive: true, force: true });
+  }
 });

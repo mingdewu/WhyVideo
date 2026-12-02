@@ -1,6 +1,74 @@
 import fs from 'fs';
 import path from 'path';
 
+export const WORDS_PER_MINUTE = 240;
+
+export function recommendChapterCount(durationMinutes) {
+  const raw = Number(durationMinutes);
+  const d = Number.isFinite(raw) && raw > 0 ? Math.min(60, Math.max(3, raw)) : 25;
+  if (d <= 6) return 2;
+  if (d <= 10) return 3;
+  if (d <= 15) return 4;
+  if (d <= 22) return 5;
+  if (d <= 32) return 6;
+  return 7;
+}
+
+export function computeScriptLengthBudget({ durationMinutes, chapterCount } = {}) {
+  const rawDuration = Number(durationMinutes);
+  const clampedDuration = Number.isFinite(rawDuration) && rawDuration > 0
+    ? Math.min(60, Math.max(3, rawDuration))
+    : 25;
+  const rawChapters = Number(chapterCount);
+  const resolvedChapters = Number.isFinite(rawChapters) && rawChapters > 0
+    ? Math.min(8, Math.max(2, Math.round(rawChapters)))
+    : recommendChapterCount(clampedDuration);
+
+  const totalTargetWords = Math.round(clampedDuration * WORDS_PER_MINUTE);
+  const totalMinWords = Math.round(totalTargetWords * 0.85);
+  const totalMaxWords = Math.round(totalTargetWords * 1.15);
+
+  const openingTargetWords = Math.max(120, Math.min(400, Math.round(totalTargetWords * 0.10)));
+  const openingMinWords = Math.max(100, Math.round(openingTargetWords * 0.8));
+  const openingMaxWords = Math.max(openingMinWords + 40, Math.round(openingTargetWords * 1.2));
+
+  const endingTargetWords = Math.max(120, Math.min(450, Math.round(totalTargetWords * 0.11)));
+  const endingMinWords = Math.max(100, Math.round(endingTargetWords * 0.8));
+  const endingMaxWords = Math.max(endingMinWords + 40, Math.round(endingTargetWords * 1.2));
+
+  const openingRepairThreshold = Math.min(120, Math.round(openingMinWords * 0.65));
+  const endingRepairThreshold = Math.min(150, Math.round(endingMinWords * 0.7));
+
+  const bodyTargetWords = Math.max(resolvedChapters * 200, totalTargetWords - openingTargetWords - endingTargetWords);
+  const chapterTargetWords = Math.round(bodyTargetWords / resolvedChapters);
+  const chapterMinWords = Math.max(180, Math.round(chapterTargetWords * 0.8));
+  const chapterMaxWords = Math.max(chapterMinWords + 80, Math.round(chapterTargetWords * 1.2));
+
+  return {
+    durationMinutes: clampedDuration,
+    chapterCount: resolvedChapters,
+    totalTargetWords,
+    totalMinWords,
+    totalMaxWords,
+    totalWordRange: `${totalMinWords}~${totalMaxWords}`,
+    openingTargetWords,
+    openingMinWords,
+    openingMaxWords,
+    openingWordRange: `${openingMinWords}~${openingMaxWords}`,
+    endingTargetWords,
+    endingMinWords,
+    endingMaxWords,
+    endingWordRange: `${endingMinWords}~${endingMaxWords}`,
+    openingRepairThreshold,
+    endingRepairThreshold,
+    bodyTargetWords,
+    chapterTargetWords,
+    chapterMinWords,
+    chapterMaxWords,
+    chapterWordRange: `${chapterMinWords}~${chapterMaxWords}`,
+  };
+}
+
 export const WRITER_STYLE_PRESETS = [
   {
     id: 'documentary_rigorous',
@@ -74,37 +142,38 @@ export const WRITER_PROMPT_REGISTRY = {
     label: '2. 立项 Brief',
     full_label: 'W2 · 立项 Brief 生成',
     description: '用于「AI 分析资料并生成 Brief」阶段，必须输出合法 JSON 结构。',
-    allowed_inputs: ['title', 'duration_minutes', 'materials'],
+    allowed_inputs: ['title', 'duration_minutes', 'planned_chapter_count', 'estimated_word_count', 'materials'],
     require_json: true,
     require_audit_marker: false,
     raw_template: `你是一名严谨的知识型长视频纪录片策划总监。请根据选题与事实资料，生成一份直击核心因果的视频立项 brief。
 核心铁律：
-1. 【严格采用“总—分—总”强因果架构】：全片必须围绕标题“为什么”展开，严禁策划成“历史编年史”或“外围故事会”。其中 short_answer 是开篇的**总起**（直接给出全片总答案与核心路线图），causal_pillars 与 included_dimensions 是中间各章展开的**分论点**（3~5 条正面回答“为什么”的核心原因）；
+1. 【严格采用“总—分—总”强因果架构】：全片必须围绕标题“为什么”展开，严禁策划成“历史编年史”或“外围故事会”。其中 short_answer 是开篇的**总起**（直接给出全片总答案与核心路线图），causal_pillars 与 included_dimensions 是中间各章展开的**分论点**（按目标章数 {{planned_chapter_count}} 章提炼正面回答“为什么”的核心原因）；
 2. 任何“为什么”都必须同时点出两层直接原因：
    - 【内在驱动原因（A面）】：主体自身为什么非要这样？（物理/技术/交互设计/人性需求/商业效率的必然性）
    - 【外部成立条件与边界（B面）】：外部环境为什么允许或锁死了它？（法理/制度/安全红线/历史基建/成本账本的约束）
    注意：边界与限定条件应精简并附着在对应原因支柱上，严禁单独拆出一条纯方法论/纯免责支柱来水一整章；
-3. short_answer 必须在 2-4 句话内直接亮出这两层共 3~5 条核心原因（格式：“这并非因为【常见表面误解】，而是由【内在原因1、2】与【外部条件3、4】共同作用的结果”）；
-4. included_dimensions 必须写成一条条具体的“因为……”（正面分论点支柱），严禁只写“社会恐慌史”“叙事伦理”“研究局限”这类不含因果的空泛话题词；
-5. 【严格面向观众，禁写内部工作备注】：short_answer、causal_pillars 与 scope.included_dimensions 均属于面向观众的因果概括，严禁在其中写入“须核验原文”“待核查”“正式制作前需补充”“待补证”等面向创作者或审稿流程的工作备注。
+3. short_answer 必须在 2-4 句话内直接亮出这两层核心原因（格式：“这并非因为【常见表面误解】，而是由【内在原因】与【外部条件】共同作用的结果”）；
+4. included_dimensions 必须写成一条条具体的“因为……”（正面分论点支柱），数量与规划章数（{{planned_chapter_count}} 章）匹配，严禁只写“社会恐慌史”“叙事伦理”“研究局限”这类不含因果的空泛话题词；
+5. 【严格遵守目标时长与篇幅预算】：本次目标时长为 {{duration_minutes}} 分钟（按口播语速约 {{estimated_word_count}} 中文字），规划章节数为 {{planned_chapter_count}} 章；target_duration_minutes、estimated_word_count、planned_chapter_count 必须严格匹配该预算；
+6. 【严格面向观众，禁写内部工作备注】：short_answer、causal_pillars 与 scope.included_dimensions 均属于面向观众的因果概括，严禁在其中写入“须核验原文”“待核查”“正式制作前需补充”“待补证”等面向创作者或审稿流程的工作备注。
 
 必须且仅输出合法的 JSON 格式，字段包括：
 {
   "project_id": "why_xxx_001",
   "title": "视频标题（为什么……）",
   "core_question": "全片核心设问（拆出内在动因与外部条件两层追问）",
-  "short_answer": "开篇前1-2分钟直接给出的总因果地图答案（2-4句话，直接点明内在驱动原因与外部成立条件）",
+  "short_answer": "开篇直接给出的总因果地图答案（2-4句话，直接点明内在驱动原因与外部成立条件）",
   "causal_pillars": {
     "internal_drivers": ["内在驱动原因1：因为……", "内在驱动原因2：因为……"],
     "external_conditions_and_boundaries": ["外部成立条件1：因为……", "真实边界/红线：只有在……边界内才成立"]
   },
-  "target_duration_minutes": 25,
-  "estimated_word_count": 6500,
-  "planned_chapter_count": 6,
+  "target_duration_minutes": {{duration_minutes}},
+  "estimated_word_count": {{estimated_word_count}},
+  "planned_chapter_count": {{planned_chapter_count}},
   "scope": {
     "time_range": "时间跨度",
     "geographic_scope": "地理范围",
-    "included_dimensions": ["原因支柱一：……", "原因支柱二：……", "原因支柱三：……", "原因支柱四与边界：……"],
+    "included_dimensions": ["原因支柱一：……", "原因支柱二：……", "原因支柱三与边界：……"],
     "excluded_dimensions": ["与核心因果无关的单纯历史八卦", "偏离标题方向的道德说教或反向升华"]
   },
   "taboos_and_exclusions": ["严禁模仿特定博主口吻", "零编造", "严禁写成不解释原因的历史流水账"]
@@ -139,16 +208,16 @@ export const WRITER_PROMPT_REGISTRY = {
     template_id: 'W4_outline',
     template_version: '1.1.0',
     label: '4. 大纲策划',
-    full_label: 'W4 · 5~7 章结构化大纲策划',
+    full_label: 'W4 · 结构化大纲策划',
     description: '用于「基于证据卡生成大纲」阶段，必须输出合法 Outline JSON。',
-    allowed_inputs: ['brief_json', 'evidence_cards_json'],
+    allowed_inputs: ['brief_json', 'evidence_cards_json', 'duration_minutes', 'estimated_word_count', 'planned_chapter_count', 'chapter_word_range'],
     require_json: true,
     require_audit_marker: false,
     raw_template: `你是一名知识型长视频总编剧。请基于 brief 与已审核的证据卡列表，构建一份采用【总—分—总】强主线架构的结构化大纲。
 核心铁律（彻底杜绝散架、跑题与结尾空虚）：
 1. 【严格“总—分—总”三段骨架】：
    - **总起（opening_hook）**：抛出现象反差或常见误解后，直接给出全片总论点与分章原因路线图；
-   - **分述（chapters，4~6 章）**：每一章对应总论点下的一条正面核心原因，按清晰逻辑递进、彼此咬合，不做松散的平行知识点拼盘；**严禁把最后一章单独水成一整章“解释的边界 / 方法论免责声明 / 局限性盘点”**——证据限定条件和适用边界只用 1~2 句话自然嵌入对应章节内部，确保全片 80% 以上篇幅正面回答标题的“为什么”；
+   - **分述（chapters，严格规划 {{planned_chapter_count}} 章，全片目标约 {{duration_minutes}} 分钟 / {{estimated_word_count}} 字，单章约 {{chapter_word_range}} 字）**：每一章对应总论点下的一条正面核心原因，按清晰逻辑递进、彼此咬合，不做松散的平行知识点拼盘；**严禁把最后一章单独水成一整章“解释的边界 / 方法论免责声明 / 局限性盘点”**——证据限定条件和适用边界只用 1~2 句话自然嵌入对应章节内部，确保全片 80% 以上篇幅正面回答标题的“为什么”；
    - **总收（single_ending_plan）**：revisit_core_question 必须逐条串联并整合全部正文章节的核心原因，说明它们如何共同拼出完整答案；final_takeaway 必须给出完整有力的终局收束方向（严禁只写一句“现有证据无法定量回答”式的空虚敷衍）。
 2. 【因果立章，拒绝编年史与双层割裂】：每一章必须正面回答总标题“为什么”的一条核心原因！严禁按纯时间线流水账排章节，也不能把“某场历史争议八卦”单独水成一章；正文章节须完整覆盖立项 Brief 中的内在驱动原因与外部成立条件。
 3. 【单章强制因果锚定】：每章必须填写 direct_reason_to_title，用“因为……”一句话写死本章直接贡献了总标题的哪一条核心原因。如果某一章写不出直接的“因为……”，说明该章跑题，必须重设！
@@ -203,6 +272,13 @@ export const WRITER_PROMPT_REGISTRY = {
       'supporting_evidence_ids_json',
       'target_chapter_json',
       'evidence_cards_json',
+      'duration_minutes',
+      'estimated_word_count',
+      'chapter_count',
+      'chapter_target_words',
+      'chapter_min_words',
+      'chapter_max_words',
+      'chapter_word_range',
     ],
     require_json: true,
     require_audit_marker: false,
@@ -217,7 +293,7 @@ export const WRITER_PROMPT_REGISTRY = {
 - 下一章待引出方向：{{next_chapter_context}}
 
 核心规则：
-1. 严禁一次写整片，只写当前这一章（第 {{chapter_number}} 章，约 800-1400 中文字）；
+1. 严禁一次写整片，只写当前这一章（第 {{chapter_number}} 章，共 {{chapter_count}} 章）；本章篇幅严格控制在 {{chapter_word_range}} 中文字（目标约 {{chapter_target_words}} 字，以匹配全片 {{duration_minutes}} 分钟 / 约 {{estimated_word_count}} 字的总篇幅预算，严禁超长注水）；
 2. 【定位“分论点”，死死咬住中心原因】：
    - 本章是全片【总—分—总】结构中的一个“分论点”章节，存在的唯一目的就是向观众讲透并证明这一条直接原因：{{direct_reason_to_title}}；
    - **全章 80% 以上篇幅必须正面论证并证明这条原因**，所有案例、历史事件或数据只为这条原因服务，讲完必须立刻落回全片核心问题“{{title}}”，严禁跑题发散；
@@ -242,7 +318,7 @@ export const WRITER_PROMPT_REGISTRY = {
   },
   "full_chapter_narration": "拼接后的单章完整口语化旁白正文",
   "used_evidence_ids": {{supporting_evidence_ids_json}},
-  "word_count": 1000
+  "word_count": {{chapter_target_words}}
 }`,
   },
 
@@ -252,15 +328,26 @@ export const WRITER_PROMPT_REGISTRY = {
     label: '6. 全文统稿',
     full_label: 'W6 · 全文统稿去伪结尾与定稿',
     description: '用于「全篇合并统稿与去伪结尾」阶段，必须输出 final-script JSON。',
-    allowed_inputs: ['brief_json', 'outline_json', 'chapters_json', 'evidence_cards_json'],
+    allowed_inputs: [
+      'brief_json',
+      'outline_json',
+      'chapters_json',
+      'evidence_cards_json',
+      'duration_minutes',
+      'estimated_word_count',
+      'total_word_range',
+      'opening_word_range',
+      'ending_word_range',
+    ],
     require_json: true,
     require_audit_marker: false,
     raw_template: `你是一名资深长视频总编审。你的任务是对全片章节进行全文统稿编辑（Full Script Editing），将其熔炼为一篇【总—分—总结构严密、紧扣中心论点、章与章环环相扣】、可直接用于真人配音（TTS）与分镜制作的纯口播定稿。
 核心规则：
 1. 【“总—分—总”定稿硬标准（最高优先级，彻底根治分散与结尾空虚）】：
-   - **总起（opening，必须写满 300~450 中文字的完整开篇）**：独立完整的纯口播开篇——先抛出日常反差或常见误区，再明确亮出全片总论点与各分章原因路线图，让观众开篇即懂全片脉络；若原第 1 章开头与开篇有重复铺垫，保留 opening 中的总论点与路线图，删去第 1 章重复铺垫。
+   - **总起（opening，控制在 {{opening_word_range}} 中文字的完整开篇）**：独立完整的纯口播开篇——先抛出日常反差或常见误区，再明确亮出全片总论点与各分章原因路线图，让观众开篇即懂全片脉络；若原第 1 章开头与开篇有重复铺垫，保留 opening 中的总论点与路线图，删去第 1 章重复铺垫。
    - **分述（chapters）**：每一章紧扣全片总论点正面论证，删去跨章重复、每章末尾“这就是第X层原因”的机械报数腔，以及游离于主线之外的冗长防御性免责段落（必要限定条件只保留 1~2 句点到为止），确保章间因果递进顺滑。
-   - **总收（ending，必须写满 300~500 中文字的扎实收尾，严禁只写一两句空洞概括！）**：完整、扎实、统筹全篇的终局收尾——必须按逻辑主线**逐条回收前面所有分章拆解出的核心原因**，说明它们如何共同回答总标题的“为什么”，最后用 1~2 句有力、不鸡汤的结论干净收束。严禁写“因为人类文明足够自信”“发人深省”之类空洞口号，也严禁把结尾敷衍成一句“现有研究无法定量”。
+   - **总收（ending，控制在 {{ending_word_range}} 中文字的扎实收尾，严禁只写一两句空洞概括！）**：完整、扎实、统筹全篇的终局收尾——必须按逻辑主线**逐条回收前面所有分章拆解出的核心原因**，说明它们如何共同回答总标题的“为什么”，最后用 1~2 句有力、不鸡汤的结论干净收束。严禁写“因为人类文明足够自信”“发人深省”之类空洞口号，也严禁把结尾敷衍成一句“现有研究无法定量”。
+   - **全片总字数预算**：全片（opening + chapters + ending）总字数应控制在 {{total_word_range}} 中文字（目标约 {{estimated_word_count}} 字 / {{duration_minutes}} 分钟），若原章节合并后超出预算，须在保留核心因果链与关键实证的前提下主动删冗精简，不得放任篇幅失控。
 2. 【格杀跨章节重复与相邻章节抢写】：
    - 若开篇（opening）与第 1 章开头有重复铺垫，务必保留 opening 中的全片总答案，删去第 1 章开头重复的现象铺垫；
    - 删除跨章节重复解释的同一论点与重复出场的同一案例；
@@ -276,8 +363,8 @@ export const WRITER_PROMPT_REGISTRY = {
 {
   "project_id": "xxx",
   "title": "视频标题",
-  "total_word_count": 6500,
-  "estimated_duration_minutes": 25.0,
+  "total_word_count": {{estimated_word_count}},
+  "estimated_duration_minutes": {{duration_minutes}},
   "revision_count": 0,
   "editorial_changes_log": {
     "removed_duplicate_arguments": ["删除了第X章关于...的重复解释"],
