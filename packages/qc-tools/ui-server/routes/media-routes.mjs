@@ -13,6 +13,7 @@ import {
   registerGeneratedAsset,
   registerProjectAsset,
   callSearchKeywordExtractor,
+  normalizeKeywordLang,
   downloadRemoteMedia,
   callGatewayVideoGeneration,
   callGatewayImageGeneration,
@@ -48,12 +49,46 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     return res.end(JSON.stringify({ ok: true, ...result }));
   }
 
-  // 4.55 AI 搜索关键词提炼 API (唯一最佳纯中文素材搜索词，支持单镜头或批量逐镜调用)
+  // 4.55 AI 搜索关键词提炼 API (支持中/英/日三语唯一最佳素材搜索词，支持单镜头、语言切换或批量逐镜调用)
   if (req.method === 'POST' && pathname === '/api/extract-search-keywords') {
     const body = await readBody(req);
-    const { projectId, sceneId, narrationText = '', chapterRef = '', keywordModel: overrideModel = '', excludeKeyword = '', persist = true } = body;
+    const {
+      projectId,
+      sceneId,
+      narrationText = '',
+      chapterRef = '',
+      keywordModel: overrideModel = '',
+      excludeKeyword = '',
+      lang = 'zh',
+      selectOnly = false,
+      keyword: selectedKw = '',
+      persist = true,
+    } = body;
+    const normalizedLang = normalizeKeywordLang(lang);
     const targetProj = projectId || queryProject;
     const curPaths = getPaths(targetProj);
+    if (selectOnly && selectedKw && sceneId) {
+      if (persist && fs.existsSync(curPaths.manifestPath)) {
+        try {
+          const mf = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
+          const targetScene = (mf.scenes || []).find((s) => s.scene_id === sceneId);
+          if (targetScene) {
+            targetScene.selected_search_keyword = String(selectedKw).trim();
+            targetScene.selected_search_keyword_lang = normalizedLang;
+            targetScene.search_keywords_by_lang = {
+              ...(targetScene.search_keywords_by_lang || {}),
+              [normalizedLang]: String(selectedKw).trim(),
+            };
+            targetScene.search_keyword_candidates = [String(selectedKw).trim()];
+            fs.writeFileSync(curPaths.manifestPath, JSON.stringify(mf, null, 2), 'utf8');
+          }
+        } catch (persistErr) {
+          console.warn('[extract-search-keywords selectOnly persist warning]:', persistErr.message);
+        }
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: true, keyword: String(selectedKw).trim(), lang: normalizedLang }));
+    }
     let promptCfg = {};
     if (fs.existsSync(curPaths.promptConfigPath)) {
       try { promptCfg = JSON.parse(fs.readFileSync(curPaths.promptConfigPath, 'utf8')); } catch (e) {}
@@ -67,13 +102,26 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       normalizedCfg.keywordModel = String(overrideModel).trim();
     }
     try {
-      const result = await callSearchKeywordExtractor(normalizedCfg, narrationText, projectContext, chapterRef, curPaths.projectDir, excludeKeyword);
+      const result = await callSearchKeywordExtractor(
+        normalizedCfg,
+        narrationText,
+        projectContext,
+        chapterRef,
+        curPaths.projectDir,
+        excludeKeyword,
+        normalizedLang
+      );
       if (persist && sceneId && fs.existsSync(curPaths.manifestPath)) {
         try {
           const mf = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
           const targetScene = (mf.scenes || []).find((s) => s.scene_id === sceneId);
           if (targetScene) {
             targetScene.selected_search_keyword = result.keyword;
+            targetScene.selected_search_keyword_lang = result.lang || normalizedLang;
+            targetScene.search_keywords_by_lang = {
+              ...(targetScene.search_keywords_by_lang || {}),
+              [result.lang || normalizedLang]: result.keyword,
+            };
             targetScene.search_keyword_candidates = [result.keyword];
             fs.writeFileSync(curPaths.manifestPath, JSON.stringify(mf, null, 2), 'utf8');
           }

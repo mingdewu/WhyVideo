@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "WhyVideo Pexels 选片助手",
+  "version": "1.1.0",
+  "description": "配合 WhyVideo 4200 视觉分镜台使用：在 Pexels 横屏小窗中一键选入 1080p 视频链接并自动关闭小窗。",
+  "host_permissions": [
+    "https://www.pexels.com/*",
+    "https://videos.pexels.com/*",
+    "http://localhost:4200/*",
+    "http://127.0.0.1:4200/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.pexels.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

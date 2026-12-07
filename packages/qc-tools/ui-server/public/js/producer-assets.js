@@ -36,7 +36,10 @@ function onFileDragOver(e, idx) {
         input.value = candidate;
         input.dispatchEvent(new Event('input', { bubbles: true }));
         input.focus();
-        showToast('链接已填入当前镜头，请选择下载方式');
+        if (typeof closePexelsPickerWindow === 'function') {
+          closePexelsPickerWindow();
+        }
+        showToast('链接已填入当前镜头，请点击「前几秒」或「从该秒下载」');
       } catch {
         showToast('请拖入视频链接或本地视频、图片文件');
       }
@@ -436,7 +439,7 @@ function onFileDragOver(e, idx) {
 
     const activeUrlDownloads = new Set();
 
-    async function downloadUrlForRow(idx, mode = 'default') {
+    async function downloadUrlForRow(idx, mode = 'head') {
       const scene = manifestData?.scenes?.[idx];
       if (!scene) return;
       const projectId = activeProjectId;
@@ -444,11 +447,10 @@ function onFileDragOver(e, idx) {
       if (activeUrlDownloads.has(downloadKey)) return;
 
       const inputEl = document.getElementById('urlDownloadInput_' + idx);
-      const downloadBtn = document.getElementById('urlDownloadBtn_' + idx);
       const headBtn = document.getElementById('urlDownloadHeadBtn_' + idx);
       const offsetBtn = document.getElementById('urlDownloadOffsetBtn_' + idx);
-      const btnEl = { default: downloadBtn, head: headBtn, offset: offsetBtn }[mode];
-      const buttons = [downloadBtn, headBtn, offsetBtn].filter(Boolean);
+      const btnEl = ({ head: headBtn, offset: offsetBtn }[mode]) || headBtn || offsetBtn;
+      const buttons = [headBtn, offsetBtn].filter(Boolean);
       const promptEl = document.getElementById('aiIntentInput_' + idx);
       const rawUrl = inputEl ? inputEl.value.trim() : '';
       const rawPrompt = mode === 'default' ? promptEl?.value.trim() || '' : '';
@@ -498,7 +500,8 @@ function onFileDragOver(e, idx) {
         if (progPct) progPct.textContent = safePct + '%';
         if (progText && msg) progText.textContent = msg;
       };
-      setProgUi(0, '准备连接本机哼哼猫客户端...');
+      const isDirectMp4 = /videos\.pexels\.com|\.(mp4|mov|webm|m4v)(\?|$)/i.test(rawUrl);
+      setProgUi(0, isDirectMp4 ? '准备直连截取 1080p 片段...' : '准备连接本机哼哼猫客户端...');
 
       const pollTimer = setInterval(async () => {
         try {
@@ -571,6 +574,11 @@ function onFileDragOver(e, idx) {
             }
             const urlInp = document.getElementById('urlDownloadInput_' + targetIdx);
             if (urlInp) urlInp.value = '';
+            const pickedMetaEl = document.getElementById('urlPickedMeta_' + targetIdx);
+            if (pickedMetaEl) {
+              pickedMetaEl.textContent = '';
+              pickedMetaEl.classList.add('hidden');
+            }
             const inp = document.getElementById('aiIntentInput_' + targetIdx);
             if (inp) {
               inp.value = '';

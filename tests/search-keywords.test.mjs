@@ -26,3 +26,35 @@ test('truncated model output fails instead of returning a keyword', async () => 
     await assert.rejects(callSearchKeywordExtractor({ apiKey: 'test' }, '游戏中的战斗'), /截断/);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('english and japanese search keywords are parsed and validated per language', () => {
+  assert.equal(parseSearchKeyword('{"keyword":"crowded Tokyo train station"}', 'en'), 'crowded Tokyo train station');
+  assert.equal(parseSearchKeyword('```json\n{"keyword":"満員電車 通勤ラッシュ"}\n```', 'ja'), '満員電車 通勤ラッシュ');
+  assert.equal(parseSearchKeyword('{"keyword":"JR 新宿駅 混雑"}', 'ja'), 'JR 新宿駅 混雑');
+
+  assert.throws(() => parseSearchKeyword('{"keyword":"东京车站"}', 'en'), /有效英文搜索词/);
+  assert.throws(() => parseSearchKeyword('{"keyword":"keyword"}', 'en'), /有效英文搜索词/);
+  assert.throws(() => parseSearchKeyword('{"keyword":"crowded station"}', 'ja'), /有效日语搜索词/);
+});
+
+test('callSearchKeywordExtractor passes requested language and returns normalized lang', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedBody = null;
+  globalThis.fetch = async (_url, options) => {
+    capturedBody = JSON.parse(options.body);
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ finish_reason: 'stop', message: { content: '{"keyword":"crowded Tokyo station"}' } }],
+      }),
+    };
+  };
+  try {
+    const res = await callSearchKeywordExtractor({ apiKey: 'test' }, '东京早高峰地铁站非常拥挤', {}, '', '', '', 'en');
+    assert.equal(res.keyword, 'crowded Tokyo station');
+    assert.equal(res.lang, 'en');
+    assert.match(capturedBody.messages[0].content, /English/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

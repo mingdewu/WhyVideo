@@ -68,9 +68,23 @@
           </div>
         </div>
         <div class="producer-timing-actions w-full lg:w-auto flex flex-wrap items-center gap-2 min-w-0 lg:shrink-0">
-          <button type="button" id="btnBatchExtractKeywords" onclick="batchExtractAllSearchKeywords()" class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-ink-inverse bg-info-solid hover:bg-info-solid border border-info-line transition cursor-pointer shadow-sm" title="用当前关键词模型重新提炼全部镜头的最佳搜索词，自动保存；运行中可点击停止">
-            ✨ 一键 AI 提炼全部搜索词
-          </button>
+          <div id="batchExtractKeywordsWrap" class="relative inline-block">
+            <button type="button" id="btnBatchExtractKeywords" onclick="onBatchExtractKeywordsBtnClick(event)" class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-ink-inverse bg-info-solid hover:bg-info-solid border border-info-line transition cursor-pointer shadow-sm" title="选择中文 / 英文 / 日语，为全部镜头一键提炼对应语言的最佳搜索词；运行中可点击停止">
+              ✨ 一键 AI 提炼全部搜索词 ▾
+            </button>
+            <div id="batchKeywordLangMenu" class="hidden absolute right-0 mt-1 w-48 rounded-xl bg-surface border border-line-strong shadow-xl py-1 z-40">
+              <div class="px-3 py-1 text-[10px] font-bold text-ink-muted border-b border-line">选择全片搜索词语言</div>
+              <button type="button" onclick="startBatchExtractSearchKeywords('zh')" class="w-full px-3 py-1.5 text-left text-[11px] font-bold text-ink hover:bg-info-soft hover:text-info transition cursor-pointer flex items-center justify-between">
+                <span>🇨🇳 中文搜索词</span><span class="text-[9px] text-ink-muted font-normal">B站 / 抖音</span>
+              </button>
+              <button type="button" onclick="startBatchExtractSearchKeywords('en')" class="w-full px-3 py-1.5 text-left text-[11px] font-bold text-ink hover:bg-info-soft hover:text-info transition cursor-pointer flex items-center justify-between">
+                <span>🇺🇸 英文搜索词</span><span class="text-[9px] text-ink-muted font-normal">Pexels 国际库</span>
+              </button>
+              <button type="button" onclick="startBatchExtractSearchKeywords('ja')" class="w-full px-3 py-1.5 text-left text-[11px] font-bold text-ink hover:bg-info-soft hover:text-info transition cursor-pointer flex items-center justify-between">
+                <span>🇯🇵 日语搜索词</span><span class="text-[9px] text-ink-muted font-normal">日本本土素材</span>
+              </button>
+            </div>
+          </div>
           <button type="button" id="btnSynthFull" onclick="synthesizeFullNarration()" class="px-2.5 py-1 rounded-lg text-ink-inverse border border-ok-line font-extrabold transition cursor-pointer shadow-sm bg-ok-solid hover:bg-ok-hover" title="使用已保存的配音引擎设置，自动合并全部分镜文案生成整部视频配音并对齐时间轴">
             🎙️ 生成音频
           </button>

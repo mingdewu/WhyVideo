@@ -19,6 +19,8 @@ export const GLOBAL_ROUTES = new Set([
   '/api/test-openrouter',
   '/api/test-tavily',
   '/api/test-meowload',
+  '/api/pexels-pick/start',
+  '/api/pexels-pick/status',
   '/api/preview-script-segmentation',
   '/api/writer/create-blank-project',
   '/api/import-script-project',

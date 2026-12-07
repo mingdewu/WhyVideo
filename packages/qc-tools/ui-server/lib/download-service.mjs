@@ -80,6 +80,21 @@ export function getDownloadProgress(jobId, projectId = '') {
  return downloadProgressMap.get(`${projectId}:${jobId}`) || { percent: 0, text: '准备中...', done: false, error: null };
 }
 
+export function isDirectMediaUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (!['http:', 'https:'].includes(u.protocol)) return false;
+    const host = u.hostname.toLowerCase();
+    if (host === 'videos.pexels.com' || host === 'images.pexels.com') return true;
+    if (host.endsWith('.pexels.com') && (/\/video-files\//i.test(u.pathname) || /\/photos\//i.test(u.pathname))) {
+      return true;
+    }
+    return /\.(mp4|mov|webm|m4v|jpg|jpeg|png|webp)$/i.test(u.pathname);
+  } catch (e) {
+    return false;
+  }
+}
+
 export async function downloadUrlAsset(body, queryProject) {
   let responseStatus = 200;
     const { sceneId, url: rawInputUrl, projectId, clipStartSec: reqStartSec, clipEndSec: reqEndSec, rawPrompt, jobId } = body;
@@ -146,6 +161,8 @@ export async function downloadUrlAsset(body, queryProject) {
       return { status: responseStatus, body: { ok: false, error: '请输入有效的网络视频或帖子链接（支持 YouTube、B站、抖音、TikTok、小红书等，请勿仅输入纯文字）' } };
     }
 
+    const directMedia = isDirectMediaUrl(targetUrl);
+
     const resolveMeowloadCli = () => {
       const envCli = String(process.env.WHYVIDEO_MEOWLOAD_CLI || '').trim();
       if (envCli && fs.existsSync(envCli)) return envCli;
@@ -160,7 +177,7 @@ export async function downloadUrlAsset(body, queryProject) {
 
     const meowloadCli = resolveMeowloadCli();
 
-    if (!meowloadCli) {
+    if (!directMedia && !meowloadCli) {
       updateDlProgress(0, '未检测到本机哼哼猫客户端', { done: true, error: '未检测到本机哼哼猫客户端 CLI (meowload)' });
       responseStatus = 400;
       return { status: responseStatus, body: {
@@ -231,7 +248,12 @@ export async function downloadUrlAsset(body, queryProject) {
 
       try {
         fs.mkdirSync(tmpDir, { recursive: true });
-        updateDlProgress(8, hasClipRange ? `正在连接本机哼哼猫解析直链 (${rangeDisplayTag})...` : '正在连接本机哼哼猫桌面端解析并下载...');
+        updateDlProgress(
+          8,
+          directMedia
+            ? (hasClipRange ? `准备直连高速截取 1080p 片段 (${rangeDisplayTag})...` : '准备直连下载高清媒体...')
+            : (hasClipRange ? `正在连接本机哼哼猫解析直链 (${rangeDisplayTag})...` : '正在连接本机哼哼猫桌面端解析并下载...')
+        );
 
       const killProcTree = (proc) => {
         if (!proc || !proc.pid) return;
@@ -314,6 +336,9 @@ export async function downloadUrlAsset(body, queryProject) {
         const clipDur = clipRange ? Math.max(0.1, Number((endSec - startSec).toFixed(2))) : 0;
         const pushInput = (url) => {
           args.push('-user_agent', ua, '-headers', headerStr);
+          if (/^https?:\/\//i.test(url)) {
+            args.push('-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '2');
+          }
           if (clipRange) {
             args.push('-ss', String(startSec), '-t', String(clipDur));
           }
@@ -488,8 +513,41 @@ export async function downloadUrlAsset(body, queryProject) {
         let cliRes = null;
         let alreadyTrimmed = false;
 
+        if (directMedia) {
+          const defaultUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+          const isDirectImage = /\.(jpg|jpeg|png|webp)(\?|$)/i.test(targetUrl) || /^https?:\/\/images\.pexels\.com\//i.test(targetUrl);
+          if (isDirectImage) {
+            updateDlProgress(25, '正在直连下载高清图片...');
+            const imgOut = path.join(tmpDir, 'direct_image.jpg');
+            const curlRes = await runAsyncCmd('curl', ['-fsSL', '-A', defaultUa, '-e', 'https://www.pexels.com/', '-o', imgOut, targetUrl], 60000);
+            if (curlRes.status === 0 && fs.existsSync(imgOut) && fs.statSync(imgOut).size > 0) {
+              files = [{ name: 'direct_image.jpg', fullPath: imgOut, stat: fs.statSync(imgOut) }];
+              updateDlProgress(82, '高清图片下载完成，正在校验...');
+            }
+          } else {
+            updateDlProgress(22, hasClipRange ? `正在直连 FFmpeg 截取 ${rangeDisplayTag} (1080p)...` : '正在直连 FFmpeg 下载视频...');
+            const directOut = path.join(tmpDir, 'direct_clip.mp4');
+            const ok = await tryFfmpegDirect({
+              vUrl: targetUrl,
+              aUrl: '',
+              ua: defaultUa,
+              referer: 'https://www.pexels.com/',
+              outPath: directOut,
+              clipRange: hasClipRange,
+            });
+            if (ok && fs.existsSync(directOut) && fs.statSync(directOut).size > 0) {
+              files = [{ name: 'direct_clip.mp4', fullPath: directOut, stat: fs.statSync(directOut) }];
+              alreadyTrimmed = Boolean(hasClipRange);
+              updateDlProgress(82, `1080p 片段 ${rangeDisplayTag || ''} 截取完成，正在校验...`.trim());
+            }
+          }
+          if (files.length === 0 && !meowloadCli) {
+            throw new Error('直连高清媒体截取失败，请检查链接是否有效或重试');
+          }
+        }
+
         // 当指定了截取区间时，优先通过 meowload info 解析直链并用 ffmpeg -ss/-t 远程按段抓取（不下载整片）
-        if (hasClipRange) {
+        if (files.length === 0 && hasClipRange) {
           updateDlProgress(16, `正在远程截取 ${rangeDisplayTag} 片段（不下载整片）...`);
           try {
             const directRes = await tryDirectMediaDownload(true);

@@ -10,6 +10,11 @@ import { handlePublishRoutes } from './ui-server/routes/publish-routes.mjs';
 import { handleYoutubeOAuthRoutes } from './ui-server/routes/youtube-oauth-routes.mjs';
 import { handleMediaRoutes } from './ui-server/routes/media-routes.mjs';
 import { handleAuth, accountStore } from './ui-server/lib/auth.mjs';
+import {
+  handlePexelsExtensionBridge,
+  startPexelsPickSession,
+  getPexelsPickStatus,
+} from './ui-server/lib/pexels-pick-relay.mjs';
 import { handleEditRoutes, protectProjectWrite } from './ui-server/lib/edit-service.mjs';
 import { readSharedServices, withSharedServices, setSharedRuntimeUser, setSharedProjectOwner } from './ui-server/lib/shared-services.mjs';
 import { handleSharedServiceRoutes } from './ui-server/routes/shared-service-routes.mjs';
@@ -40,6 +45,7 @@ async function handleRequest(req, res) {
   const pathname = url.pathname;
 
   try {
+    if (await handlePexelsExtensionBridge(req, res, url, pathname)) return;
     if (await handleAuth(req, res, pathname)) return;
     setSharedRuntimeUser(req.user);
     if (await handleEditRoutes(req, res, url)) return;
@@ -70,6 +76,22 @@ async function handleRequest(req, res) {
   const skipWriteLock = GLOBAL_ROUTES.has(pathname) || isYoutubeRoute(pathname);
 
   try {
+    if (req.method === 'POST' && pathname === '/api/pexels-pick/start') {
+      const started = startPexelsPickSession({
+        projectId: body.projectId || queryProject,
+        rowIdx: Number(body.rowIdx),
+      });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify(started));
+    }
+    if (req.method === 'GET' && pathname === '/api/pexels-pick/status') {
+      const status = getPexelsPickStatus(
+        url.searchParams.get('token'),
+        url.searchParams.get('consume') === '1'
+      );
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify(status));
+    }
     if (!skipWriteLock && await protectProjectWrite(req, res, url, queryProject)) return;
     attachRevisionHeader(req, res, pathname, queryProject);
 

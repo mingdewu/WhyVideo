@@ -399,28 +399,55 @@ export function registerGeneratedAsset(curPaths, projectId, sceneId, relPath, ty
   return assetId;
 }
 
-export async function callSearchKeywordExtractor(cfg, narrationText, projectContext = {}, chapterRef = '', projectDir = '', excludeKeyword = '') {
+export function normalizeKeywordLang(lang) {
+  const v = String(lang || '').trim().toLowerCase();
+  if (v === 'en' || v === 'english' || v === '英文') return 'en';
+  if (v === 'ja' || v === 'jp' || v === 'japanese' || v === '日语' || v === '日本語') return 'ja';
+  return 'zh';
+}
+
+export async function callSearchKeywordExtractor(cfg, narrationText, projectContext = {}, chapterRef = '', projectDir = '', excludeKeyword = '', lang = 'zh') {
   const apiKey = (cfg.apiKey || '').trim();
   const baseUrl = (cfg.baseUrl || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
   const model = (cfg.keywordModel || cfg.textModel || cfg.model || 'deepseek/deepseek-chat').trim();
+  const normalizedLang = normalizeKeywordLang(lang);
 
   if (!apiKey) {
     throw new Error('未配置统一 API Key，请先在「AI 全流程模型调度中心」中填写 API Key');
   }
 
   const projTitle = projectContext.title || '深度知识纪录片';
-  const systemPrompt = renderProducerPrompt(projectDir, 'P1_keywords', {
+  let systemPrompt = renderProducerPrompt(projectDir, 'P1_keywords', {
     project_title: projTitle,
     chapter_ref: chapterRef || '',
   });
 
+  if (normalizedLang === 'en') {
+    systemPrompt += `\n\n【本次输出语言覆盖：English】
+忽略上文中“纯中文”的要求，改为仅输出 **1 个** 最适合在 Pexels 等国际实拍空镜库检索的**纯英文**视觉搜索词：
+1. 必须使用纯英文（2~6 个空格分隔的具体名词/动作词，如 "crowded Tokyo train station"、"semiconductor cleanroom worker"），严禁出现任何汉字。
+2. 严禁出现 "documentary"、"montage"、"news footage" 等无效平台词，专注具体可见的画面主体、场景与动作。
+3. 必须且仅返回合法 JSON 对象：{"keyword": "..."}。`;
+  } else if (normalizedLang === 'ja') {
+    systemPrompt += `\n\n【本次输出语言覆盖：日本語】
+忽略上文中“纯中文”的要求，改为仅输出 **1 个** 最适合日本本土素材检索的**地道日语**视觉搜索词：
+1. 使用自然日语词汇（汉字与假名组合，必要时可用空格或 JR/NHK 等常见日文缩写，如 "満員電車 通勤ラッシュ"、"京都 寺院 参拝"），当日本本土专有名词更精准时避免多余的“日本”前缀。
+2. 严禁出现中文简体专有套话或大段解释，专注具体可见的画面主体、场景与动作。
+3. 必须且仅返回合法 JSON 对象：{"keyword": "..."}。`;
+  }
+
   const excludeLine = excludeKeyword
     ? `\n【避开已用词】：请不要重复“${excludeKeyword}”，换一个同样贴合本句旁白的具体画面搜索词。`
     : '';
+  const langPromptSuffix = normalizedLang === 'en'
+    ? '请直接输出 1 个唯一最佳纯英文搜索词（JSON 对象 {"keyword": "..."}）：'
+    : normalizedLang === 'ja'
+      ? '请直接输出 1 个唯一最佳日语搜索词（JSON 对象 {"keyword": "..."}）：'
+      : '请直接输出 1 个唯一最佳纯中文搜索词（JSON 对象 {"keyword": "..."}）：';
   const userMessage = `【视频主题】：${projTitle}${chapterRef ? `\n【所属章节】：${chapterRef}` : ''}
 【本镜头旁白】：${narrationText}${excludeLine}
 
-请直接输出 1 个唯一最佳纯中文搜索词（JSON 对象 {"keyword": "..."}）：`;
+${langPromptSuffix}`;
 
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
@@ -456,11 +483,12 @@ export async function callSearchKeywordExtractor(cfg, narrationText, projectCont
     throw new Error('模型未返回有效关键词内容');
   }
 
-  const keyword = parseSearchKeyword(raw);
-  return { keyword, keywords: [keyword], usedModel: model };
+  const keyword = parseSearchKeyword(raw, normalizedLang);
+  return { keyword, keywords: [keyword], lang: normalizedLang, usedModel: model };
 }
 
-export function parseSearchKeyword(raw) {
+export function parseSearchKeyword(raw, lang = 'zh') {
+  const normalizedLang = normalizeKeywordLang(lang);
   let candidates = [];
   const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
   const jsonVal = extractJsonFromText(cleaned);
@@ -483,14 +511,34 @@ export function parseSearchKeyword(raw) {
       candidates
         .filter((item) => typeof item === 'string')
         .map((item) => item.replace(/^[\s\-*•\d.、"'「」【】]+|[\s"'「」【】\[\]{}，。！？,.!?]+$/g, '').trim())
-        .filter((kw) => kw.length >= 2 && kw.length <= 24
-          && /\p{Script=Han}/u.test(kw) && !/[a-zA-Z{}\[\]:：`]/.test(kw)
-          && !['唯一最佳中文搜索词', '唯一最佳纯中文搜索词', '中文搜索词', '搜索词', '关键词'].includes(kw))
+        .filter((kw) => {
+          if (normalizedLang === 'en') {
+            return kw.length >= 2 && kw.length <= 64
+              && /[a-zA-Z]/.test(kw)
+              && !/[\p{Script=Han}{}\[\]:：`\n]/u.test(kw)
+              && !['keyword', 'search keyword', 'english keyword', 'best keyword'].includes(kw.toLowerCase());
+          }
+          if (normalizedLang === 'ja') {
+            return kw.length >= 2 && kw.length <= 36
+              && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(kw)
+              && !/[{}\[\]:：`\n]/.test(kw)
+              && !['キーワード', '検索ワード', '日本語検索ワード'].includes(kw);
+          }
+          return kw.length >= 2 && kw.length <= 24
+            && /\p{Script=Han}/u.test(kw) && !/[a-zA-Z{}\[\]:：`]/.test(kw)
+            && !['唯一最佳中文搜索词', '唯一最佳纯中文搜索词', '中文搜索词', '搜索词', '关键词'].includes(kw);
+        })
     )
   );
 
   const keyword = cleanList[0] || '';
   if (!keyword) {
+    if (normalizedLang === 'en') {
+      throw new Error('未能从模型输出中解析出有效英文搜索词');
+    }
+    if (normalizedLang === 'ja') {
+      throw new Error('未能从模型输出中解析出有效日语搜索词');
+    }
     throw new Error('未能从模型输出中解析出有效中文搜索词');
   }
 

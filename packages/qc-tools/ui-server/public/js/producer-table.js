@@ -411,8 +411,8 @@ window.observeLazySceneVideos = observeLazySceneVideos;
         const inputPlaceholder = hasBoundManual
           ? (isImage
               ? '💬 针对本张图片输入口令 (运镜推拉平移、调色滤镜、加字幕/艺术字)...'
-              : '💬 基于本段已下载短视频加字幕/艺术字、调色、运镜，或输入新下载秒数...')
-          : '💬 第一步：输入下载秒数口令 (如: 第1分5秒到1分15秒) 点「✨编译」...';
+              : '💬 基于本段已下载短视频加字幕/艺术字、调色、运镜，或微调本地裁剪...')
+          : '💬 下载素材后可在此输入口令（加艺术字、调色滤镜、推拉运镜、微调裁剪）...';
         const rawPromptVal = scene.ai_intent_prompt || '';
         const currentPromptVal = String(rawPromptVal).replace(/"/g, '&quot;');
 
@@ -429,21 +429,19 @@ window.observeLazySceneVideos = observeLazySceneVideos;
           `;
         }
 
-        // Step 0: AI 唯一最佳纯中文搜索词（位于 Step 1 顶部，极简单行：最佳词 + GitHub 复制按钮 + 换一个）
-        const kwCandidates = Array.isArray(scene.search_keyword_candidates) ? scene.search_keyword_candidates : [];
-        const bestKw = scene.selected_search_keyword || kwCandidates[0] || '';
-        const step0RowHtml = buildStep0BestKeywordHtml(idx, bestKw);
+        // Step 0: AI 唯一最佳搜索词（支持中/英/日三语提炼切换 + Pexels 横屏选片小窗）
+        const step0RowHtml = buildStep0BestKeywordHtml(idx, scene);
         const step0KeywordsHtml = `
           <div id="step0KwWrap_${idx}" class="pb-1.5 border-b border-line">
             ${step0RowHtml}
           </div>
         `;
 
-        // 口令框（置于最上方：既能把秒数口令编译为下载片段跳转指令，也能对已下载本地短视频做加字幕/动效二次剪辑）
+        // Step 2: 口语指令（置于最下方，专门针对已下载素材做加字幕/艺术字/调色/运镜等精修）
         const aiInputHtml = `
-          <div class="space-y-1.5 min-w-0">
+          <div class="space-y-1.5 pt-1 border-t border-line min-w-0">
             <div class="flex items-center justify-between gap-2 text-[9px] text-info font-bold min-w-0">
-              <span class="truncate">🎙️ Step 1 · 口语指令 (下载秒数 / 字幕动效)</span>
+              <span class="truncate">🎙️ Step 2 · 口语指令 (下载后加字幕 / 调色 / 运镜)</span>
               <span class="text-ink-muted font-mono shrink-0">语音或输入后点编译 ↵</span>
             </div>
             <div class="flex flex-wrap sm:flex-nowrap items-center gap-1 min-w-0">
@@ -458,7 +456,7 @@ window.observeLazySceneVideos = observeLazySceneVideos;
                       class="flex-1 sm:flex-none justify-center px-2 py-1.5 rounded-lg bg-surface hover:bg-danger-soft border border-info-line hover:border-danger-line text-info hover:text-danger font-bold text-[10px] whitespace-nowrap shrink-0 shadow cursor-pointer transition flex items-center gap-1">
                 🎤 语音
               </button>
-              <button type="button" onclick="applyAiIntentForRow(${idx})" class="flex-1 sm:flex-none justify-center px-2.5 py-1.5 rounded-lg bg-info-solid hover:bg-info-solid text-ink-inverse font-bold text-[10px] whitespace-nowrap shrink-0 shadow cursor-pointer transition flex items-center" title="解析口语中的起止秒数生成下载跳转命令，或编译字幕与Remotion动效">
+              <button type="button" onclick="applyAiIntentForRow(${idx})" class="flex-1 sm:flex-none justify-center px-2.5 py-1.5 rounded-lg bg-info-solid hover:bg-info-solid text-ink-inverse font-bold text-[10px] whitespace-nowrap shrink-0 shadow cursor-pointer transition flex items-center" title="将口语指令编译为字幕、调色与 Remotion 动效">
                 ✨ 编译
               </button>
             </div>
@@ -471,50 +469,29 @@ window.observeLazySceneVideos = observeLazySceneVideos;
           </div>
         `;
 
-        // 检查是否已由口令编译出待下载的片段起止秒数
-        const dlStart = scene.download_clip_start_sec;
-        const dlEnd = scene.download_clip_end_sec;
-        const hasCompiledDlRange = dlStart !== undefined && dlStart !== null && dlEnd !== undefined && dlEnd !== null && Number(dlEnd) > Number(dlStart);
-        const dlRangeLabel = hasCompiledDlRange ? (`${formatUiMMSS(dlStart)}~${formatUiMMSS(dlEnd)}`) : '';
-        const dlBtnText = hasCompiledDlRange ? (`⬇️ 下载片段 (${dlRangeLabel})`) : '⬇️ 下载';
         const pendingUrlVal = ((window._pendingDownloadUrls && window._pendingDownloadUrls[idx]) || '').replace(/"/g, '&quot;');
         const seqDisplay = `${activeProjectId}·序列${String(idx + 1).padStart(2, '0')}`;
 
-        const downloadRangeBadgeHtml = hasCompiledDlRange
-          ? `
-            <div class="p-1.5 rounded-lg bg-info-soft border border-info-line text-[10px] text-info font-mono flex items-center justify-between gap-1 shadow-sm">
-              <span class="truncate" title="点下载时将只抓取原视频 ${dlRangeLabel} (${dlStart}s~${dlEnd}s)">
-                🎯 已就绪: 仅下载 <b>${dlRangeLabel}</b> (${(Number(dlEnd) - Number(dlStart)).toFixed(1)}s)
-              </span>
-              <button type="button" onclick="clearDownloadRangeForRow(${idx})" class="text-danger hover:text-danger text-[10px] shrink-0 font-bold hover:underline cursor-pointer">✕ 整片</button>
-            </div>
-          `
-          : '';
-
         const urlDownloadBarHtml = `
-          <div class="space-y-1 pt-1 border-t border-line min-w-0">
+          <div class="space-y-1 min-w-0">
             <div class="flex items-center justify-between gap-2 text-[9px] text-info font-bold min-w-0">
-              <span class="truncate">🔗 Step 2 · 填入视频 URL 下载 (${seqDisplay})</span>
+              <span class="truncate">🔗 Step 1 · 视频链接截取下载 (${seqDisplay})</span>
               <span class="text-ink-muted font-mono truncate max-w-[120px] shrink-0" title="projects/${activeProjectId}/public/assets/video/">📂 assets/</span>
             </div>
-            ${downloadRangeBadgeHtml}
             <div class="flex flex-wrap sm:flex-nowrap items-center gap-1 min-w-0">
               <input type="url" id="urlDownloadInput_${idx}"
                      value="${pendingUrlVal}"
-                     oninput="window._pendingDownloadUrls = window._pendingDownloadUrls || {}; window._pendingDownloadUrls[${idx}] = this.value"
-                     placeholder="🔗 粘贴视频链接 (YouTube/B站/抖音等)..."
-                     onkeydown="if(event.key==='Enter') downloadUrlForRow(${idx})"
+                     oninput="window._pendingDownloadUrls = window._pendingDownloadUrls || {}; window._pendingDownloadUrls[${idx}] = this.value; if(/pexels\\.com/i.test(this.value) && window._pexelsPickerRowIdx === ${idx} && typeof closePexelsPickerWindow === 'function') closePexelsPickerWindow();"
+                     placeholder="🔗 粘贴或从 Pexels 小窗选入视频链接..."
+                     onkeydown="if(event.key==='Enter') downloadUrlForRow(${idx}, 'head')"
                      class="w-full sm:w-0 min-w-0 basis-full sm:basis-auto sm:flex-1 px-2 py-1.5 rounded-lg bg-input border border-info-line text-ink text-[10px] placeholder:text-ink-muted focus:border-ink focus:ring-ink focus:outline-none" />
               <button type="button" id="urlDownloadHeadBtn_${idx}" onclick="downloadUrlForRow(${idx}, 'head')"
                       title="从原视频开头截取，时长与第一列一致"
-                      class="flex-1 sm:flex-none justify-center px-2 py-1.5 rounded-lg bg-info-soft border border-info-line hover:bg-ok-solid hover:text-ink-inverse text-info font-bold text-[10px] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 transition flex items-center">
-                前 ${visualDurSec} 秒
-              </button>
-              <button type="button" id="urlDownloadBtn_${idx}" onclick="downloadUrlForRow(${idx})"
-                      class="flex-1 sm:flex-none justify-center px-2 py-1.5 rounded-lg ${hasCompiledDlRange ? 'ring-1 ring-line-strong bg-ok-solid hover:bg-ok-hover' : 'bg-ok-solid hover:bg-ok-hover'} text-ink-inverse font-bold text-[10px] whitespace-nowrap shrink-0 shadow cursor-pointer transition flex items-center">
-                ${dlBtnText}
+                      class="flex-1 sm:flex-none justify-center px-2.5 py-1.5 rounded-lg bg-ok-solid hover:bg-ok-hover text-ink-inverse font-bold text-[10px] whitespace-nowrap shrink-0 shadow cursor-pointer disabled:opacity-50 transition flex items-center">
+                ⬇️ 前 ${visualDurSec} 秒
               </button>
             </div>
+            <div id="urlPickedMeta_${idx}" class="hidden text-[10px] text-ok font-mono truncate"></div>
             <div class="flex flex-wrap items-center justify-end gap-1 text-[10px] text-ink-secondary">
               <label for="urlDownloadStart_${idx}">起始秒数</label>
               <input type="number" id="urlDownloadStart_${idx}" min="0" step="0.1" required inputmode="decimal" placeholder="0"
@@ -523,7 +500,7 @@ window.observeLazySceneVideos = observeLazySceneVideos;
               <button type="button" id="urlDownloadOffsetBtn_${idx}" onclick="downloadUrlForRow(${idx}, 'offset')"
                       title="从输入的秒数开始截取 ${visualDurSec} 秒"
                       class="px-2 py-1.5 rounded-lg bg-info-soft border border-info-line hover:bg-ok-solid hover:text-ink-inverse text-info font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 transition">
-                从该秒下载
+                ⬇️ 从该秒下载
               </button>
             </div>
             <div id="urlDownloadProgressWrap_${idx}" class="invisible space-y-0.5 pt-0.5">
@@ -557,8 +534,8 @@ window.observeLazySceneVideos = observeLazySceneVideos;
             <div class="space-y-2">
               ${linkHtml}
               ${step0KeywordsHtml}
-              ${aiInputHtml}
               ${urlDownloadBarHtml}
+              ${aiInputHtml}
               <div id="dropzone_${idx}"
                    class="scene-media-dropzone border ${shortInfo.isTooShort ? 'border-danger-line bg-danger-soft' : 'border-info-line bg-info-soft'} rounded-xl p-2 text-left gap-1.5"
                    ondragover="onFileDragOver(event, ${idx})"
@@ -632,8 +609,8 @@ window.observeLazySceneVideos = observeLazySceneVideos;
             <div class="space-y-2">
               ${linkHtml}
               ${step0KeywordsHtml}
-              ${aiInputHtml}
               ${urlDownloadBarHtml}
+              ${aiInputHtml}
               <button type="button" id="dropzone_${idx}"
                    class="scene-media-dropzone scene-media-dropzone-empty w-full border-2 border-dashed border-info-line hover:border-info-line bg-subtle rounded-xl p-2.5 text-center transition cursor-pointer group"
                    ondragover="onFileDragOver(event, ${idx})"
@@ -642,7 +619,7 @@ window.observeLazySceneVideos = observeLazySceneVideos;
                    onclick="document.getElementById('fileInput_${idx}').click()">
                 <span class="block text-info text-lg mb-0.5">📥</span>
                 <span class="block text-[11px] font-bold text-info">选择或拖入视频 / 图片</span>
-                <span class="block text-[9px] text-ink-muted mt-0.5">或先在上方口令框指定秒数 ➔ 编译 ➔ 填 URL 下载</span>
+                <span class="block text-[9px] text-ink-muted mt-0.5">或点击 Step 0「🎬 Pexels」选片后在 Step 1 点前几秒下载</span>
               </button>
             </div>
           `;
