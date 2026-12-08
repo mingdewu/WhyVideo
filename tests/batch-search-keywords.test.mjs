@@ -154,3 +154,104 @@ test('extract-search-keywords is allowed while audio generation is running, whil
     clearProjectEditState(projectId, accountStore);
   }
 });
+
+test('batchExtractAllSearchKeywords resumes from missing scenes and passes recentKeywords', async () => {
+  const scenes = [
+    { scene_id: 'Shot-0', narration_text: '旁白0', selected_search_keyword: 'already set 0', selected_search_keyword_lang: 'en', search_keywords_by_lang: { en: 'already set 0' } },
+    { scene_id: 'Shot-1', narration_text: '旁白1', selected_search_keyword: 'already set 1', selected_search_keyword_lang: 'en', search_keywords_by_lang: { en: 'already set 1' } },
+    { scene_id: 'Shot-2', narration_text: '旁白2' },
+    { scene_id: 'Shot-3', narration_text: '旁白3' },
+  ];
+  const calls = [];
+  const modal = [];
+  const context = vm.createContext({
+    manifestData: { scenes },
+    activeProjectId: 'fixture',
+    visualConfig: {},
+    encodeURIComponent,
+    console,
+    document: { getElementById: () => null },
+    showToast() {},
+    showCompletionModal: (data) => modal.push(data),
+    fetch: async (_url, options) => {
+      const body = JSON.parse(options.body);
+      calls.push(body);
+      return { json: async () => ({ ok: true, keyword: 'new kw ' + body.sceneId, lang: 'en' }) };
+    },
+  });
+  vm.runInContext(source, context);
+  await context.batchExtractAllSearchKeywords('en');
+  assert.deepEqual(calls.map((c) => c.sceneId), ['Shot-2', 'Shot-3']);
+  assert.deepEqual(calls[0].recentKeywords, ['already set 1', 'already set 0']);
+  assert.deepEqual(calls[1].recentKeywords, ['new kw Shot-2', 'already set 1', 'already set 0']);
+  assert.match(modal[0].message, /2\/2/);
+});
+
+test('extract-search-keywords succeeds with stale x-project-revision and concurrent download', async () => {
+  const projectId = '__test_kw_stale_rev_download__';
+  const token = 'test_edit_token_1234567890';
+  const accountStore = {
+    canReadProject: () => true,
+    canWriteProject: () => true,
+    getProjectOwner: () => 'u1',
+    setProjectDelegate: () => {},
+  };
+  const makeRes = () => {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.body = '';
+    res.writeHead = (status) => { res.statusCode = status; };
+    res.end = (chunk = '') => {
+      res.body += chunk;
+      res.emit('finish');
+    };
+    return res;
+  };
+  const makeReq = (pathname, body, rev = 'stale_revision_value') => {
+    const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
+    req.method = 'POST';
+    req.headers = {
+      'x-edit-token': token,
+      'x-project-revision': rev,
+    };
+    req.user = { id: 'u1', username: 'owner', role: 'user' };
+    req.accountStore = accountStore;
+    req.url = `${pathname}?project=${projectId}`;
+    return req;
+  };
+
+  try {
+    const acqRes = makeRes();
+    await handleEditRoutes(
+      makeReq('/api/edit/acquire', undefined, projectRevision(projectId)),
+      acqRes,
+      new URL(`http://127.0.0.1/api/edit/acquire?project=${projectId}`),
+    );
+    assert.equal(acqRes.statusCode, 200);
+
+    const dlReq = makeReq('/api/download-url-asset', { projectId, url: 'https://example.com/v.mp4' });
+    const dlRes = makeRes();
+    const dlBlocked = await protectProjectWrite(
+      dlReq,
+      dlRes,
+      new URL(`http://127.0.0.1/api/download-url-asset?project=${projectId}`),
+      projectId,
+    );
+    assert.equal(dlBlocked, false);
+
+    const kwReq = makeReq('/api/extract-search-keywords', { projectId, sceneId: 'Shot-68' }, 'completely_stale_revision');
+    const kwRes = makeRes();
+    const kwBlocked = await protectProjectWrite(
+      kwReq,
+      kwRes,
+      new URL(`http://127.0.0.1/api/extract-search-keywords?project=${projectId}`),
+      projectId,
+    );
+    assert.equal(kwBlocked, false);
+
+    kwReq.finishProjectWrite();
+    dlReq.finishProjectWrite();
+  } finally {
+    clearProjectEditState(projectId, accountStore);
+  }
+});

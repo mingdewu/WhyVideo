@@ -7,6 +7,7 @@ import {
   WRITER_PROMPT_REGISTRY,
   validateWriterPromptTemplate,
   computeScriptLengthBudget,
+  getCompactModePromptBlock,
 } from '../packages/qc-tools/writer-prompts.mjs';
 import { handleWriterRoutes } from '../packages/qc-tools/ui-server/routes/writer-routes.mjs';
 
@@ -135,9 +136,13 @@ test('WRITER_PROMPT_REGISTRY enforces 总—分—总 structure and prevents sta
   assert.match(WRITER_PROMPT_REGISTRY.W2_brief.raw_template, /总—分—总/);
   assert.match(WRITER_PROMPT_REGISTRY.W4_outline.raw_template, /总—分—总/);
   assert.match(WRITER_PROMPT_REGISTRY.W4_outline.raw_template, /严禁把最后一章单独水成一整章/);
+  assert.match(WRITER_PROMPT_REGISTRY.W4_outline.raw_template, /抛物线/);
+  assert.match(WRITER_PROMPT_REGISTRY.W4_outline.raw_template, /一章独占/);
   assert.match(WRITER_PROMPT_REGISTRY.W5_chapter.raw_template, /总—分—总/);
   assert.match(WRITER_PROMPT_REGISTRY.W5_chapter.raw_template, /克制边界，严禁防御性免责反客为主/);
+  assert.match(WRITER_PROMPT_REGISTRY.W5_chapter.raw_template, /律师免责声明腔/);
   assert.match(WRITER_PROMPT_REGISTRY.W6_finalize.raw_template, /总—分—总/);
+  assert.match(WRITER_PROMPT_REGISTRY.W6_finalize.raw_template, /同一组数据只准主讲 1 次/);
   assert.match(WRITER_PROMPT_REGISTRY.W6_finalize.raw_template, /\{\{ending_word_range\}\}/);
   assert.match(WRITER_PROMPT_REGISTRY.W6_finalize.raw_template, /\{\{total_word_range\}\}/);
 });
@@ -285,21 +290,37 @@ async function callWriterRoute(pathname, projectId, paths, bodyPayload) {
 }
 
 test('computeScriptLengthBudget scales chapters and per-chapter word budgets for short vs long videos', () => {
+  const b5 = computeScriptLengthBudget({ durationMinutes: 5 });
+  assert.equal(b5.durationMinutes, 5);
+  assert.equal(b5.chapterCount, 3);
+  assert.equal(b5.isCompact, true);
+  assert.equal(b5.pacingMode, 'compact_short');
+  assert.equal(b5.totalTargetWords, 1200);
+  assert.ok(b5.openingTargetWords <= 130, 'compact mode keeps opening punchy');
+  assert.ok(b5.endingTargetWords <= 140, 'compact mode keeps ending punchy');
+  assert.ok(b5.chapterTargetWords >= 280 && b5.chapterTargetWords <= 380);
+
   const b8 = computeScriptLengthBudget({ durationMinutes: 8 });
   assert.equal(b8.durationMinutes, 8);
   assert.equal(b8.chapterCount, 3);
+  assert.equal(b8.isCompact, true);
+  assert.equal(b8.pacingMode, 'compact_short');
   assert.equal(b8.totalTargetWords, 1920);
   assert.ok(b8.chapterTargetWords < 600);
+  assert.match(getCompactModePromptBlock(b8, 'chapter'), /紧凑三幕短片模式/);
 
   const b10Custom = computeScriptLengthBudget({ durationMinutes: 10, chapterCount: 4 });
   assert.equal(b10Custom.durationMinutes, 10);
   assert.equal(b10Custom.chapterCount, 4);
+  assert.equal(b10Custom.isCompact, false);
   assert.equal(b10Custom.totalTargetWords, 2400);
   assert.ok(b10Custom.chapterTargetWords < 550);
 
   const b25 = computeScriptLengthBudget({ durationMinutes: 25 });
   assert.equal(b25.chapterCount, 6);
+  assert.equal(b25.isCompact, false);
   assert.equal(b25.totalTargetWords, 6000);
+  assert.equal(getCompactModePromptBlock(b25, 'chapter'), '');
 });
 
 test('short-video duration and chapter count propagate through brief, outline, write-chapter, and finalize-script', async () => {
@@ -400,6 +421,7 @@ test('short-video duration and chapter count propagate through brief, outline, w
     assert.equal(briefRes.body.brief.estimated_word_count, shortBudget.totalTargetWords);
     assert.match(requests[0].messages[0].content, /8 分钟/);
     assert.match(requests[0].messages[0].content, /3 章/);
+    assert.match(requests[0].messages[1].content, /紧凑三幕短片模式/);
 
     const outlineRes = await callWriterRoute('/api/writer/ai/build-outline', projectId, paths, {
       brief: briefRes.body.brief,
@@ -408,6 +430,7 @@ test('short-video duration and chapter count propagate through brief, outline, w
     assert.equal(outlineRes.status, 200);
     assert.match(requests[1].messages[0].content, /严格规划 3 章/);
     assert.match(requests[1].messages[1].content, new RegExp(shortBudget.chapterWordRange));
+    assert.match(requests[1].messages[1].content, /紧凑三幕短片模式/);
 
     const chRes = await callWriterRoute('/api/writer/ai/write-chapter', projectId, paths, {
       chapterNumber: 1,
@@ -419,6 +442,7 @@ test('short-video duration and chapter count propagate through brief, outline, w
     assert.match(requests[2].messages[0].content, new RegExp(shortBudget.chapterWordRange));
     assert.doesNotMatch(requests[2].messages[0].content, /800-1400/);
     assert.match(requests[2].messages[1].content, /篇幅硬预算/);
+    assert.match(requests[2].messages[1].content, /紧凑三幕短片模式/);
 
     const finalRes = await callWriterRoute('/api/writer/ai/finalize-script', projectId, paths, {
       brief: briefRes.body.brief,
@@ -434,6 +458,7 @@ test('short-video duration and chapter count propagate through brief, outline, w
     assert.match(requests[3].messages[0].content, new RegExp(shortBudget.totalWordRange));
     assert.match(requests[3].messages[0].content, new RegExp(shortBudget.openingWordRange));
     assert.match(requests[3].messages[0].content, new RegExp(shortBudget.endingWordRange));
+    assert.match(requests[3].messages[1].content, /紧凑三幕短片模式/);
   } finally {
     globalThis.fetch = previousFetch;
     fs.rmSync(paths.projectDir, { recursive: true, force: true });

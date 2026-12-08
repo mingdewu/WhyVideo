@@ -2,11 +2,19 @@ import fs from 'fs';
 import path from 'path';
 import { rootDir, getPaths, readBody } from '../lib/config.mjs';
 import { scanLocalExportScripts, parseScriptToScenes, createProjectFromScript } from '../lib/script-parser.mjs';
-import { extractJsonFromText, researchFactMaterials, callOpenRouterText } from '../lib/llm-gateway.mjs';
+import {
+  extractJsonFromText,
+  researchFactMaterials,
+  callOpenRouterText,
+  enrichMaterialsWithUrls,
+  extractManualSourceBlocks,
+  normalizeComparableUrl,
+} from '../lib/llm-gateway.mjs';
 import {
   getWriterProjectData,
   getWriterEvidenceIds,
   extractWriterEvidence,
+  supplementEvidenceForManualUrls,
   markWriterEvidencePending,
   verifyWriterEvidenceCard,
   getWriterChapterNarration,
@@ -21,6 +29,7 @@ import {
   resetProjectWriterPromptPreset,
   renderWriterPrompt,
   computeScriptLengthBudget,
+  getCompactModePromptBlock,
 } from '../../writer-prompts.mjs';
 import {
   listScriptSnapshots,
@@ -57,12 +66,13 @@ async function synthesizeOpeningAndEnding({ title, brief, outline, chapters, mod
     };
   });
 
-  const sys = `你是知识型长视频总编审，专精【总—分—总】结构的纯口播开篇与终局统领写作。
+  const sys = `你是操刀过百万播放深度解说视频的总编审，专精【总—分—总】剥洋葱强起伏结构的纯口播开篇与终局收尾写作。
 请严格依据提供的全片总论点与各分章摘要，撰写可直接用于真人配音（TTS）的完整开篇（opening）与完整收尾（ending）：
-1. opening（${effectiveBudget.openingWordRange} 中文字）：先用日常反差或常见误区抓住观众，再直接亮出全片总论点与各分章原因路线图，让观众开篇即看懂全片结构。
-2. ending（${effectiveBudget.endingWordRange} 中文字）：严禁只写一两句空洞总结！必须按逻辑主线逐条回收前面全部正文章节拆解出的核心原因，说明它们如何共同拼出总标题“为什么”的答案，最后用 1~2 句有力、不鸡汤的结论干净收束。
+1. opening（${effectiveBudget.openingWordRange} 中文字）：前 20~30 秒直接甩出具体看得见的反差细节、双标现象或刺眼账单立稳靶子，随即用利落人话亮出全片“分层剥洋葱总路线图”（点明核心几层原因脉络，并点出压轴层的重点），严禁写成连挂“可能/也许/未必”的枯燥论文摘要。
+2. ending（${effectiveBudget.endingWordRange} 中文字）：扣回开篇立下的具体靶子与总标题“为什么”，把前面各章剥开的内在机制与外部现实账本拧成一股绳，点破表象与本质的反差，最后用 1~2 句锋利、克制、有记忆点的人话金句干净收束（严禁一句空洞敷衍，也严禁机械重报长串统计数字或灌鸡汤口号）。
 3. 严禁泄露制作/审稿元话语（如“现有卡库”“现有证据卡”“正式制作前”“待补证”“待核验原文”“等这些资料补上”），严禁新增任何正文未出现的新事实或数据。
-4. 严禁出现章节标题、Markdown 符号（# / **）或分隔线。必须且仅输出合法 JSON：{"opening": "...", "ending": "..."}`;
+4. 严禁出现章节标题、括号、Markdown 符号（# / **）或分隔线。必须且仅输出合法 JSON：{"opening": "...", "ending": "..."}
+${getCompactModePromptBlock(effectiveBudget, 'opening_ending')}`;
 
   const user = JSON.stringify(
     {
@@ -181,18 +191,35 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
   // 0.65 新建空白文案工程（不影响原工程数据）
   if (req.method === 'POST' && pathname === '/api/writer/create-blank-project') {
     const body = await readBody(req);
-    const rawTitle = (body.title || '').trim();
+    const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
+    const topic = body.airtableTopic;
+    if (topic !== undefined && (!req.user || !/^rec[A-Za-z0-9]{14}$/.test(topic?.recordId ?? '') || !rawTitle)) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: '导入需要 Airtable 记录 ID 和视频标题' }));
+    }
     let cleanId = (body.projectId || '')
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, '_')
       .replace(/_+/g, '_')
       .replace(/^_+|_+$/g, '');
-    if (!cleanId) {
+    if (topic) {
+      cleanId = `why_airtable_${topic.recordId.toLowerCase()}`;
+    } else if (!cleanId) {
       cleanId = `why_new_${Date.now().toString(36)}`;
     }
     const newPaths = getPaths(cleanId);
     if (fs.existsSync(newPaths.projectDir)) {
+      if (topic) {
+        const ownsProject = req.accountStore.getProjectOwner(cleanId) === req.user.id;
+        const sourcePath = path.join(newPaths.dataDir, 'airtable-record-id.txt');
+        const sameRecord = ownsProject && fs.existsSync(sourcePath)
+          && fs.readFileSync(sourcePath, 'utf8') === topic.recordId;
+        res.writeHead(sameRecord ? 200 : 409, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify(sameRecord
+          ? { ok: true, projectId: cleanId, alreadyImported: true }
+          : { ok: false, error: '工程 ID 已被占用' }));
+      }
       cleanId = `${cleanId}_${Date.now().toString(36).slice(-4)}`;
     }
     const finalPaths = getPaths(cleanId);
@@ -205,7 +232,7 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       }
       throw err;
     }
-    if (req.user) {
+    if (req.user && !topic) {
       try {
         req.accountStore.assignProject(cleanId, req.user.id);
       } catch (err) {
@@ -213,30 +240,50 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
         throw err;
       }
     }
-    fs.mkdirSync(finalPaths.dataDir, { recursive: true });
-    fs.mkdirSync(finalPaths.audioDir, { recursive: true });
-    fs.mkdirSync(path.dirname(finalPaths.captionsPath), { recursive: true });
-    fs.mkdirSync(finalPaths.outputDir, { recursive: true });
-    fs.writeFileSync(finalPaths.assetIndexPath, JSON.stringify({ project_id: cleanId, assets: [] }, null, 2), 'utf8');
-    fs.writeFileSync(
-      finalPaths.briefPath,
-      JSON.stringify(
-        {
-          project_id: cleanId,
-          title: rawTitle,
-          core_question: '',
-          short_answer: '',
-          target_duration_minutes: 25,
-          planned_chapter_count: 6,
-          scope: { time_range: '' },
-          taboos_and_exclusions: ['零编造', '严禁模仿特定博主口吻', '确保客观中立事实论证'],
-          _blank_draft: true,
-        },
-        null,
-        2
-      ),
-      'utf8'
-    );
+    try {
+      fs.mkdirSync(finalPaths.dataDir, { recursive: true });
+      fs.mkdirSync(finalPaths.audioDir, { recursive: true });
+      fs.mkdirSync(path.dirname(finalPaths.captionsPath), { recursive: true });
+      fs.mkdirSync(finalPaths.outputDir, { recursive: true });
+      fs.writeFileSync(finalPaths.assetIndexPath, JSON.stringify({ project_id: cleanId, assets: [] }, null, 2), 'utf8');
+      fs.writeFileSync(
+        finalPaths.briefPath,
+        JSON.stringify(
+          {
+            project_id: cleanId,
+            title: rawTitle,
+            core_question: topic ? rawTitle : '',
+            short_answer: typeof topic?.thesis === 'string' ? topic.thesis.trim() : '',
+            target_duration_minutes: 5,
+            planned_chapter_count: 3,
+            scope: { time_range: '' },
+            taboos_and_exclusions: ['零编造', '严禁模仿特定博主口吻', '确保客观中立事实论证'],
+            _blank_draft: true,
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+      if (topic) {
+        const materials = [
+          ['切入角度', topic.angle],
+          ['证据资料卡', topic.evidence],
+          ['大纲方向', topic.outline],
+          ['Reddit 原帖', topic.redditUrl],
+          ['热度与选题理由', topic.context],
+          ['审核备注', topic.notes],
+        ].filter(([, value]) => typeof value === 'string' && value.trim())
+          .map(([heading, value]) => `## ${heading}\n\n${value.trim()}`)
+          .join('\n\n');
+        saveWriterProjectData(cleanId, 'materials', materials);
+        fs.writeFileSync(path.join(finalPaths.dataDir, 'airtable-record-id.txt'), topic.recordId, 'utf8');
+        req.accountStore.assignProject(cleanId, req.user.id);
+      }
+    } catch (error) {
+      if (topic) fs.rmSync(finalPaths.projectDir, { recursive: true, force: true });
+      throw error;
+    }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify({ ok: true, projectId: cleanId, title: rawTitle || cleanId }));
   }
@@ -273,8 +320,8 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
           title: '',
           core_question: '',
           short_answer: '',
-          target_duration_minutes: 25,
-          planned_chapter_count: 6,
+          target_duration_minutes: 5,
+          planned_chapter_count: 3,
           scope: { time_range: '' },
           taboos_and_exclusions: ['零编造', '严禁模仿特定博主口吻', '确保客观中立事实论证'],
           _blank_draft: true,
@@ -324,6 +371,26 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
     return res.end(JSON.stringify(resetRes));
   }
 
+  // 0.745 自动读取资料框内手动粘贴的外部链接正文
+  if (req.method === 'POST' && pathname === '/api/writer/ai/extract-material-urls') {
+    const body = await readBody(req);
+    const rawMaterials = typeof body.materials === 'string' ? body.materials : getWriterProjectData(queryProject).materials;
+    const enrichment = await enrichMaterialsWithUrls(rawMaterials, paths.projectDir);
+    if (enrichment.changed) {
+      saveWriterProjectData(queryProject, 'materials', enrichment.materials);
+    } else if (typeof body.materials === 'string' && body.materials.trim()) {
+      saveWriterProjectData(queryProject, 'materials', body.materials);
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    return res.end(JSON.stringify({
+      ok: true,
+      materials: enrichment.materials,
+      changed: enrichment.changed,
+      expandedUrls: enrichment.expandedUrls,
+      failedUrls: enrichment.failedUrls,
+    }));
+  }
+
   // 0.75 AI 联网深度事实调查与资料补充
   if (req.method === 'POST' && pathname === '/api/writer/ai/research-materials') {
     const body = await readBody(req);
@@ -332,26 +399,46 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
       return res.end(JSON.stringify({ ok: false, error: '请先提供视频题目' }));
     }
-    const materials = await researchFactMaterials(title, { model, apiKey, baseUrl, projectDir: paths.projectDir });
+    const existingMaterials = typeof body.materials === 'string'
+      ? body.materials.trim()
+      : getWriterProjectData(queryProject).materials.trim();
+    const materials = await researchFactMaterials(title, {
+      model,
+      apiKey,
+      baseUrl,
+      projectDir: paths.projectDir,
+      existingMaterials,
+    });
     saveWriterProjectData(queryProject, 'materials', materials);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify({ ok: true, materials }));
   }
 
-  // 0.8 AI 生成立项 Brief (半自动智能考证：缺资料则自动调查补充，绝不生硬拦截)
+  // 0.8 AI 生成立项 Brief (半自动智能考证：缺资料则自动调查补充，有手贴链接自动抓取正文)
   if (req.method === 'POST' && pathname === '/api/writer/ai/generate-brief') {
     const body = await readBody(req);
-    const { title, durationMinutes = 25, plannedChapterCount, model, apiKey, baseUrl } = body;
+    const { title, durationMinutes = 5, plannedChapterCount, model, apiKey, baseUrl } = body;
     let materials = body.materials?.trim() || getWriterProjectData(queryProject).materials.trim();
     if (!title) {
       res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
       return res.end(JSON.stringify({ ok: false, error: '请先输入明确的视频题目' }));
     }
     let researchedMaterials = null;
+    let expandedUrls = [];
+    let failedUrls = [];
     if (!materials) {
       materials = await researchFactMaterials(title, { model, apiKey, baseUrl, projectDir: paths.projectDir });
       researchedMaterials = materials;
       saveWriterProjectData(queryProject, 'materials', materials);
+    } else {
+      const urlEnrichment = await enrichMaterialsWithUrls(materials, paths.projectDir);
+      expandedUrls = urlEnrichment.expandedUrls;
+      failedUrls = urlEnrichment.failedUrls;
+      if (urlEnrichment.changed) {
+        materials = urlEnrichment.materials;
+        researchedMaterials = materials;
+        saveWriterProjectData(queryProject, 'materials', materials);
+      }
     }
     const budget = computeScriptLengthBudget({
       durationMinutes,
@@ -364,7 +451,8 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       estimated_word_count: budget.totalTargetWords,
       materials,
     });
-    const user = `【视频题目】：${title}\n【预期时长】：${budget.durationMinutes} 分钟（目标总字数约 ${budget.totalTargetWords} 字，规划 ${budget.chapterCount} 章，单章约 ${budget.chapterWordRange} 字）\n【参考考证资料】：\n${materials}`;
+    const compactBlock = getCompactModePromptBlock(budget, 'brief');
+    const user = `【视频题目】：${title}\n【预期时长】：${budget.durationMinutes} 分钟（目标总字数约 ${budget.totalTargetWords} 字，规划 ${budget.chapterCount} 章，单章约 ${budget.chapterWordRange} 字）${compactBlock ? `\n\n${compactBlock}` : ''}\n\n【参考考证资料】：\n${materials}`;
     const aiText = await callOpenRouterText(sys, user, { model, apiKey, baseUrl, maxTokens: 2500 });
     const parsed = extractJsonFromText(aiText);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -376,13 +464,13 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       saveWriterProjectData(queryProject, 'brief', parsed);
       if (!researchedMaterials) saveWriterProjectData(queryProject, 'materials', materials);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: true, brief: parsed, researchedMaterials, rawAi: aiText }));
+      return res.end(JSON.stringify({ ok: true, brief: parsed, researchedMaterials, expandedUrls, failedUrls, rawAi: aiText }));
     }
     res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify({ ok: false, error: globalThis.__lastWriterLlmError || '大模型未返回符合规范的 Brief JSON', rawAi: aiText }));
   }
 
-  // 0.9 AI 从原始资料或现有文案提取原子化证据卡 (半自动智能考证：缺资料自动联网考证补充)
+  // 0.9 AI 从原始资料或现有文案提取原子化证据卡 (半自动智能考证：缺资料自动联网考证补充，有手贴链接自动读取)
   if (req.method === 'POST' && pathname === '/api/writer/ai/extract-evidence') {
     const body = await readBody(req);
     const { model, apiKey, baseUrl } = body;
@@ -394,15 +482,17 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
     }
     const brief = { ...stored.brief, ...body.brief, project_id: queryProject, title };
     const materials = body.materials?.trim() || stored.materials.trim();
-    const { evidenceCards, researchedMaterials, aiText, pendingEvidenceCount, error } = await extractWriterEvidence(
+    const { evidenceCards, researchedMaterials, expandedUrls, failedUrls, aiText, pendingEvidenceCount, error } = await extractWriterEvidence(
       queryProject, stored, brief, materials, { model, apiKey, baseUrl }
     );
     if (Array.isArray(evidenceCards) && evidenceCards.length > 0) {
       saveWriterProjectData(queryProject, 'evidenceCards', evidenceCards);
       if (body.brief) saveWriterProjectData(queryProject, 'brief', brief);
-      if (body.materials?.trim()) saveWriterProjectData(queryProject, 'materials', materials);
+      if (researchedMaterials || body.materials?.trim()) {
+        saveWriterProjectData(queryProject, 'materials', researchedMaterials || materials);
+      }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: true, evidenceCards, researchedMaterials, pendingEvidenceCount }));
+      return res.end(JSON.stringify({ ok: true, evidenceCards, researchedMaterials, expandedUrls, failedUrls, pendingEvidenceCount }));
     }
     res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify({ ok: false, error: error || '模型未返回有效证据卡，请补充资料后重试', rawAi: aiText }));
@@ -447,28 +537,56 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
     }));
   }
 
-  // 0.10 AI 基于证据卡构建 5~7 章大纲 (半自动智能协同：自动兜底证据卡与大纲结构)
+  // 0.10 AI 基于证据卡构建 5~7 章大纲 (半自动智能协同：自动读取新补充链接、补齐增量证据卡并构建大纲)
   if (req.method === 'POST' && pathname === '/api/writer/ai/build-outline') {
     const body = await readBody(req);
     const { model, apiKey, baseUrl } = body;
     const stored = getWriterProjectData(queryProject);
     const brief = { ...stored.brief, ...body.brief, project_id: queryProject };
+    let materials = body.materials?.trim() || stored.materials.trim();
+    let researchedMaterials = null;
+    let expandedUrls = [];
+    let failedUrls = [];
+
+    if (materials) {
+      const urlEnrichment = await enrichMaterialsWithUrls(materials, paths.projectDir);
+      expandedUrls = urlEnrichment.expandedUrls;
+      failedUrls = urlEnrichment.failedUrls;
+      if (urlEnrichment.changed) {
+        materials = urlEnrichment.materials;
+        researchedMaterials = materials;
+        saveWriterProjectData(queryProject, 'materials', materials);
+      }
+    }
+
     let evidenceCards = Array.isArray(body.evidenceCards) && body.evidenceCards.length
       ? body.evidenceCards.map((card) => markWriterEvidencePending(card))
       : stored.evidenceCards;
 
-    // 若前端传入证据卡为空，自动从持久化数据中寻找或自动考证提取
+    // 若前端传入证据卡为空，自动从持久化数据中寻找或自动考证提取；若已有证据卡但资料框有新加的手动链接，自动增量补提证据卡
     let autoGeneratedEvidence = null;
     if (evidenceCards.length === 0) {
-      const materials = body.materials?.trim() || stored.materials.trim();
       const extracted = await extractWriterEvidence(queryProject, stored, brief, materials, { model, apiKey, baseUrl });
       if (!Array.isArray(extracted.evidenceCards) || extracted.evidenceCards.length === 0) {
         res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(JSON.stringify({ ok: false, error: extracted.error || '未能提取证据卡，请在第 2 步补充资料后重试' }));
       }
+      if (extracted.researchedMaterials) researchedMaterials = extracted.researchedMaterials;
       evidenceCards = extracted.evidenceCards;
       saveWriterProjectData(queryProject, 'evidenceCards', evidenceCards);
       autoGeneratedEvidence = evidenceCards;
+    } else if (materials) {
+      const supplemented = await supplementEvidenceForManualUrls(
+        queryProject,
+        brief,
+        materials,
+        evidenceCards,
+        { model, apiKey, baseUrl }
+      );
+      if (supplemented.addedCards.length) {
+        evidenceCards = supplemented.evidenceCards;
+        autoGeneratedEvidence = supplemented.addedCards;
+      }
     }
 
     const approvedEvidenceCards = evidenceCards.filter((card) => card?.claim_type !== 'unverified_fact');
@@ -476,6 +594,14 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
       return res.end(JSON.stringify({ ok: false, error: '没有自动核验或人工复核通过的证据卡；请先处理待人工复核候选，再生成大纲' }));
     }
+
+    const manualUrlKeys = new Set(extractManualSourceBlocks(materials).map((b) => b.normKey));
+    const manualCardIds = approvedEvidenceCards
+      .filter((card) => manualUrlKeys.has(normalizeComparableUrl(card?.source_url)))
+      .map((card) => card.evidence_id);
+    const manualOutlineHint = manualCardIds.length
+      ? `\n5. 证据卡 ${manualCardIds.join('、')} 来自用户专门补充的参考链接，请在相关章节论证中优先吸纳并绑定这些证据卡。`
+      : '';
 
     const budget = computeScriptLengthBudget({
       durationMinutes: brief?.target_duration_minutes,
@@ -491,7 +617,8 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       planned_chapter_count: budget.chapterCount,
       chapter_word_range: budget.chapterWordRange,
     });
-    const user = `【立项 Brief】\n${briefJson}\n\n【可用证据卡列表】\n${evidenceCardsJson}\n\n核心要求：\n1. 每一章必须正面回答总标题“为什么”的一条具体原因（在 direct_reason_to_title 中用“因为……”写明），严禁按纯时间线编年史排章节，严禁把单纯的历史争议八卦或反方向的道德升华单独列为一章；\n2. 全片章节需同时覆盖【内在驱动原因】与【外部成立条件/真实边界】；\n3. 严格按目标时长 ${budget.durationMinutes} 分钟（全片约 ${budget.totalTargetWords} 字）规划，chapters 数组必须严格包含 ${budget.chapterCount} 个章节（每章预算约 ${budget.chapterWordRange} 字）；\n4. 每章的 supporting_evidence_ids 必须引用上面实际存在且支持本章论点的证据卡。unverified_fact 只能作为待调查线索，不得写成已核实的章节结论。`;
+    const compactBlock = getCompactModePromptBlock(budget, 'outline');
+    const user = `【立项 Brief】\n${briefJson}\n\n【可用证据卡列表】\n${evidenceCardsJson}${compactBlock ? `\n\n${compactBlock}` : ''}\n\n核心要求：\n1. 每一章必须正面回答总标题“为什么”的一条具体原因（在 direct_reason_to_title 中用“因为……”写明），并且章节排列必须走出【立基座/先给公道 ➔ 大拐弯揭核心冲突与利益真账本 ➔ 参照物对比与硬性代价闭环】的三幕抛物线起伏，严禁排成顺序随便对调都没区别的平行常识清单，严禁把最后一章单独水成免责声明章；\n2. 全片章节需同时覆盖【内在驱动原因】与【外部成立条件/真实边界】，且同一组核心统计数据或案例必须指定给唯一主场章节，杜绝跨章复读计划；\n3. 严格按目标时长 ${budget.durationMinutes} 分钟（全片约 ${budget.totalTargetWords} 字）规划，chapters 数组必须严格包含 ${budget.chapterCount} 个章节（每章预算约 ${budget.chapterWordRange} 字）；\n4. 每章的 supporting_evidence_ids 必须引用上面实际存在且支持本章论点的证据卡。unverified_fact 只能作为待调查线索，不得写成已核实的章节结论。${manualOutlineHint}`;
     const aiText = await callOpenRouterText(sys, user, { model, apiKey, baseUrl, maxTokens: 4000 });
     let outline = extractJsonFromText(aiText);
     if (outline && !outline.chapters && outline.outline && Array.isArray(outline.outline.chapters)) {
@@ -537,7 +664,7 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       outline.approval_status = 'pending_user_review';
       saveWriterProjectData(queryProject, 'outline', outline);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: true, outline, autoGeneratedEvidence, evidenceCards }));
+      return res.end(JSON.stringify({ ok: true, outline, autoGeneratedEvidence, evidenceCards, researchedMaterials, expandedUrls, failedUrls }));
     }
     res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify({ ok: false, error: globalThis.__lastWriterLlmError || '大模型未返回符合规范的 Outline JSON', rawAi: aiText }));
@@ -657,7 +784,8 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       `【下一章引出方向】\n${nextChapterContext}`,
       `【本章可用证据卡】\n${evidenceCardsJson}`,
       `【篇幅硬预算（必须严格遵守）】\n全片目标时长 ${budget.durationMinutes} 分钟（总字数约 ${budget.totalTargetWords} 字，共 ${budget.chapterCount} 章）。本章正文请严格控制在 ${budget.chapterWordRange} 中文字（目标约 ${budget.chapterTargetWords} 字），宁精勿水，严禁超出 ${budget.chapterMaxWords} 字。`,
-      '写作铁律：1. 严围绕本章直接原因展开，所有案例故事只为证明该条原因服务，严禁左扯右扯偏离主线；2. 第4段必须先用一句话钉死“这就是总标题问题的第X层原因”，再顺滑搭桥引出下一章；3. 依据给出的卡片写作，保留事实限定条件，仅在 used_evidence_ids 中列出实际引用的卡片编号。unverified_fact 只能以待核查线索呈现，不得写成已核实事实。',
+      getCompactModePromptBlock(budget, 'chapter'),
+      '写作铁律：1. 高密度硬货推进，人人皆知的常识最多一句话带过，每150~200字推进具体事件、账单数字或参照对比，不跨章重报前章已讲过的长串统计数据；2. 彻底格杀“可能/也许/未必/有待检验/不能代表所有”的免责声明刷屏，语气干脆笃定，必要边界限定全章最多1句大白话点到为止；3. 第4段用短促锋利的判断把结论钉回主线并顺势钩住下一章（严禁写“这就是第X层原因”的死板报数腔）；4. 仅在 used_evidence_ids 中列出实际引用的卡片编号，unverified_fact 不得写成已核实事实。',
     ].filter(Boolean).join('\n\n');
     const aiText = await callOpenRouterText(sys, user, { model, apiKey, baseUrl, maxTokens: 4000 });
     const chData = extractJsonFromText(aiText);
@@ -774,11 +902,12 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
         ? `【现有终局结尾（对应 script_segments.ending，须统筹回扣全片所有分章核心原因）】\n${savedEnding}`
         : (endingRef ? `【结尾提纲参考（仅作要点参考，请据此扩写为 ${budget.endingWordRange} 字统筹全片的完整终局收尾 ending）】\n${endingRef}` : ''),
       `【完整证据卡与出处】\n${evidenceCardsJson}`,
-      '请严格执行【总—分—总结构定稿 + 跨章去重与去伪结尾】：',
-      `1. 【总起开篇（${budget.openingWordRange} 字）】：opening 抛出反差后，必须明确点出全片核心总论点与各分章原因路线图；若开篇与第1章开头有重复铺垫，保留 opening 中的总答案，删去第1章开头的重复铺垫！`,
-      '2. 【分述主线与章间因果桥】：紧扣全片总论点，删掉机械报数腔和中间章节末尾的重复伪结尾，保留并顺滑衔接自然过渡句。',
-      `3. 【总收结尾（${budget.endingWordRange} 字，严禁一句敷衍）】：ending 必须按主线逐条回收全部正文章节拆解出的核心原因，说明它们如何共同回答总标题的“为什么”，严禁写成空洞鸡汤或只写一两句概括，严禁新增无证据支持的事实。`,
-      `4. 【全片总字数预算】：全片（opening + chapters + ending）总字数应控制在 ${budget.totalWordRange} 中文字（目标约 ${budget.totalTargetWords} 字 / ${budget.durationMinutes} 分钟），若各章合并后超出预算，须在保留核心因果链与关键实证的前提下主动精简冗余，不得超出预算上限。`,
+      '请严格执行【总—分—总强起伏脱脂定稿 + 去免责刷屏与跨章去重】：',
+      `1. 【总起开篇（${budget.openingWordRange} 字）】：opening 前20~30秒甩出具象反差细节或双标账单立稳靶子，随即亮出“分层剥洋葱总路线图”并点出压轴重点；若开篇与第1章开头有重复铺垫或重复报数，保留 opening，果断砍掉第1章开头的重复内容！`,
+      '2. 【分述脱脂与拐点张力】：强化从“立基座”到“拐弯揭冲突/真账本”再到“参照对比”的起伏；同一组统计数据全片只在主场章详讲1次，其余跨章重复报数一律删净；大幅削减连续的“可能/也许/未必/有待检验”免责补丁（同一处边界最多留1句干脆大白话）；删去机械报数腔与中间伪结尾。',
+      `3. 【总收结尾（${budget.endingWordRange} 字，严禁一句敷衍，也严禁机械背诵数字清单）】：ending 必须扣回开篇靶子，将前面拆解的内在机制与外部现实账本拧成一股绳，点破表象与本质的反差，最后用1~2句锋利克制的人话金句收束，严禁空洞鸡汤，严禁新增无证据支持的事实。`,
+      `4. 【全片总字数预算】：全片（opening + chapters + ending）总字数应严格控制在 ${budget.totalWordRange} 中文字（目标约 ${budget.totalTargetWords} 字 / ${budget.durationMinutes} 分钟），超出预算时果断砍掉常识废话与免责补丁，宁精勿水。`,
+      getCompactModePromptBlock(budget, 'finalize'),
     ].filter(Boolean).join('\n\n');
     const aiText = await callOpenRouterText(sys, user, { model, apiKey, baseUrl, maxTokens: 16384 });
     let finalScript = extractJsonFromText(aiText);

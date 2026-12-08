@@ -29,7 +29,9 @@
           <h3 class="text-sm font-bold">成片预览</h3>
           <p id="publishVideoStatus" class="text-[11px] text-ink-muted truncate max-w-[68%]">正在查找当前工程的最终成片…</p>
         </div>
-        <video id="publishVideo" controls class="w-full rounded-xl bg-media aspect-video max-h-[34vh] lg:max-h-[18vh] min-h-[120px] object-contain"></video>
+        <div class="w-full aspect-video rounded-xl bg-media overflow-hidden">
+          <video id="publishVideo" controls class="w-full h-full object-contain"></video>
+        </div>
       </div>
 
       <div class="bg-surface border border-line rounded-2xl p-3.5 flex-1 flex flex-col justify-between gap-2.5">
@@ -181,6 +183,7 @@
           <div id="publishForeignCaptionBar" class="hidden space-y-2 shrink-0">
             <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div class="flex items-center gap-1.5">
+                <button id="publishTranslateSrtBtn" type="button" onclick="translatePublishSrt()" class="bg-action hover:bg-action-hover text-ink-inverse px-2.5 py-1 rounded-lg font-bold text-[11px] cursor-pointer">🌐 按中文字幕时间轴生成字幕</button>
                 <button type="button" onclick="savePublishCurrentSrt()" class="bg-ok-solid hover:bg-ok-hover text-ink-inverse px-2.5 py-1 rounded-lg font-bold text-[11px] cursor-pointer">💾 保存修改</button>
                 <button type="button" onclick="downloadPublishCaptions()" class="bg-surface hover:bg-subtle border border-line-strong text-ink px-2.5 py-1 rounded-lg text-[11px] cursor-pointer">⬇️ 下载字幕 (.srt)</button>
               </div>
@@ -195,6 +198,11 @@
             <textarea id="publishCaptions" rows="6" class="w-full flex-1 min-h-[160px] lg:min-h-[120px] mt-1.5 p-2.5 bg-input border border-line rounded-lg font-mono text-[11px] focus:outline-none focus:border-ink" placeholder="未找到字幕文件"></textarea>
           </div>
         </div>
+
+        <details id="publishForeignNarrationBox" class="hidden shrink-0 border-t border-line pt-2">
+          <summary class="text-xs font-bold cursor-pointer select-none">📝 外语旁白稿检阅</summary>
+          <textarea id="publishForeignNarrationScript" readonly rows="4" class="w-full mt-2 p-2.5 bg-input border border-line rounded-lg text-[11px] leading-relaxed" placeholder="尚未生成英语或日语旁白稿"></textarea>
+        </details>
 
         <!-- 外语配音音轨预览（紧凑底栏） -->
         <div id="publishForeignDubBox" class="hidden shrink-0 pt-2.5 border-t border-line space-y-1.5">

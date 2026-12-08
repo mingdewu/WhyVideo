@@ -58,3 +58,48 @@ test('callSearchKeywordExtractor passes requested language and returns normalize
     globalThis.fetch = originalFetch;
   }
 });
+
+test('callSearchKeywordExtractor prioritizes narration before title, passes recentKeywords, and retries 429', async () => {
+  const originalFetch = globalThis.fetch;
+  let attempts = 0;
+  let capturedBody = null;
+  globalThis.fetch = async (_url, options) => {
+    attempts++;
+    capturedBody = JSON.parse(options.body);
+    if (attempts === 1) {
+      return {
+        ok: false,
+        status: 429,
+        headers: { get: () => '0.01' },
+        text: async () => 'rate limited',
+      };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ finish_reason: 'stop', message: { content: '{"keyword":"reading online news article"}' } }],
+      }),
+    };
+  };
+  try {
+    const res = await callSearchKeywordExtractor(
+      { apiKey: 'test' },
+      '腾讯文章转述一项美国研究称，锁袋政策实施前三年',
+      { title: '为什么手机锁进袋子，学习未必就会变好？' },
+      '第4章',
+      '',
+      '',
+      'en',
+      ['student locking phone in pouch', 'students using phones in classroom']
+    );
+    assert.equal(attempts, 2);
+    assert.equal(res.keyword, 'reading online news article');
+    const userMsg = capturedBody.messages[1].content;
+    const narrationPos = userMsg.indexOf('【本镜头旁白】');
+    const titlePos = userMsg.indexOf('【视频主题参考');
+    assert.ok(narrationPos >= 0 && titlePos > narrationPos);
+    assert.match(userMsg, /student locking phone in pouch \| students using phones in classroom/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

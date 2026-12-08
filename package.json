@@ -6,6 +6,7 @@
   "scripts": {
     "status": "node packages/qc-tools/project-status.mjs",
     "ui": "node packages/qc-tools/ui-server.mjs",
+    "translator": "node packages/script-translator/server.mjs",
     "airtable:sync": "node packages/qc-tools/sync-airtable.mjs",
     "compile:props": "node packages/qc-tools/generate-render-props.mjs",
     "scan:assets": "node packages/qc-tools/scan-assets.mjs",

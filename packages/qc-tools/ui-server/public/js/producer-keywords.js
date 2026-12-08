@@ -172,6 +172,22 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
         activeBtn.disabled = true;
         activeBtn.textContent = '⏳';
       }
+      const recentKeywords = [];
+      const seenRecent = new Set();
+      const allScenes = manifestData?.scenes || [];
+      for (let j = idx - 1; j >= Math.max(0, idx - 12) && recentKeywords.length < 8; j--) {
+        const prevSc = allScenes[j];
+        if (!prevSc) continue;
+        const prevLangKw = prevSc.search_keywords_by_lang && prevSc.search_keywords_by_lang[targetLang];
+        const fallbackKw = normalizeKeywordLangClient(prevSc.selected_search_keyword_lang || 'zh') === targetLang
+          ? prevSc.selected_search_keyword
+          : '';
+        const kwVal = String(prevLangKw || fallbackKw || '').trim();
+        if (kwVal && !seenRecent.has(kwVal)) {
+          seenRecent.add(kwVal);
+          recentKeywords.push(kwVal);
+        }
+      }
       try {
         const keywordModel = (document.getElementById('currentKeywordModelInput')?.value || visualConfig.keywordModel || visualConfig.textModel || '').trim();
         const res = await fetch('/api/extract-search-keywords?project=' + encodeURIComponent(activeProjectId), {
@@ -185,6 +201,7 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
             keywordModel,
             lang: targetLang,
             excludeKeyword: forceChange ? prevKw : '',
+            recentKeywords,
             persist: true,
           }),
         });
@@ -424,7 +441,20 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
         showToast('当前工程没有镜头');
         return;
       }
-      const targetIndices = scenes.map((_, i) => i);
+      const hasLangKeyword = (scene) => {
+        if (!scene) return false;
+        const byLang = scene.search_keywords_by_lang && typeof scene.search_keywords_by_lang === 'object'
+          ? scene.search_keywords_by_lang
+          : null;
+        if (byLang && typeof byLang[targetLang] === 'string' && byLang[targetLang].trim()) return true;
+        const curLang = normalizeKeywordLangClient(scene.selected_search_keyword_lang || 'zh');
+        return curLang === targetLang && Boolean(String(scene.selected_search_keyword || '').trim());
+      };
+      const missingIndices = scenes.reduce((acc, s, i) => {
+        if (!hasLangKeyword(s)) acc.push(i);
+        return acc;
+      }, []);
+      const targetIndices = missingIndices.length > 0 ? missingIndices : scenes.map((_, i) => i);
 
       _batchKeywordRunning = true;
       _batchKeywordAbort = false;

@@ -462,6 +462,10 @@ function applyEnglishDubArtifacts(data, { updateScript = true, syncToCaptions = 
   if (updateScript && scriptEl) {
     scriptEl.value = data.scriptText || '';
   }
+  const publishScriptEl = document.getElementById('publishForeignNarrationScript');
+  if (publishScriptEl) publishScriptEl.value = data.scriptText || '';
+  const publishScriptBox = document.getElementById('publishForeignNarrationBox');
+  if (publishScriptBox) publishScriptBox.classList.toggle('hidden', !['en', 'ja'].includes(data.lang || lang || producerForeignDubLang));
   englishDubCurrentFileNames.audio = data.audioFileName || '';
   englishDubCurrentFileNames.srt = data.srtFileName || '';
 
@@ -650,11 +654,11 @@ async function translatePublishSrt(explicitLang) {
   const statusEl = document.getElementById('publishCaptionTranslateStatus');
   if (btn) {
     btn.disabled = true;
-    btn.textContent = `⏳ 正在翻译${langLabel}字幕…`;
+    btn.textContent = `⏳ 正在生成${langLabel}字幕…`;
   }
   if (statusEl) {
     statusEl.className = 'text-xs text-ink-muted';
-    statusEl.textContent = `⏳ 正在按中文字幕时间轴翻译为${langLabel}字幕 (.srt)，请稍候…`;
+    statusEl.textContent = `⏳ 正在按中文字幕时间轴生成${langLabel}字幕 (.srt)，请稍候…`;
   }
   try {
     const sourceSrt = (publishLangCaptions.zh || '').trim();
@@ -682,7 +686,7 @@ async function translatePublishSrt(explicitLang) {
       statusEl.textContent = `✅ 已生成${langLabel}字幕（共 ${data.cueCount || 0} 条，时间轴与中文字幕完全同步），已保存至 output/${englishDubCurrentFileNames.srt}`;
     }
     refreshYoutubeBundleSummary();
-    if (typeof showToast === 'function') showToast(`✅ 已翻译并保存${langLabel}字幕 (.srt)`);
+    if (typeof showToast === 'function') showToast(`✅ 已生成并保存${langLabel}字幕 (.srt)`);
   } catch (err) {
     if (project === activeProjectId && statusEl) {
       statusEl.className = 'text-xs text-danger';
@@ -692,8 +696,8 @@ async function translatePublishSrt(explicitLang) {
     if (btn) {
       btn.disabled = false;
       btn.textContent = publishActiveLang === 'ja'
-        ? '🌐 一键翻译中文字幕 → 日语字幕 (.srt)'
-        : '🌐 一键翻译中文字幕 → 英语字幕 (.srt)';
+        ? '🌐 按中文字幕时间轴生成日语字幕'
+        : '🌐 按中文字幕时间轴生成英语字幕';
     }
   }
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "WhyExplainerOutline",
-  "description": "5至7章结构化长视频大纲（写正文前必须经用户审核确认）",
+  "description": "自适应 2–8 章三幕抛物线知识视频大纲（写正文前必须经用户审核确认）",
   "type": "object",
   "required": [
     "project_id",
@@ -33,7 +33,7 @@
         },
         "immediate_short_answer": {
           "type": "string",
-          "description": "开篇直接给出的简短核心答案（不卖关子拖延）"
+          "description": "开篇直接给出的分层剥洋葱路线图与压轴期待（清晰点出几层核心脉络，拒做枯燥论文摘要）"
         },
         "supporting_evidence_ids": {
           "type": "array",
@@ -46,9 +46,9 @@
     },
     "chapters": {
       "type": "array",
-      "minItems": 5,
-      "maxItems": 7,
-      "description": "正文章节列表，严格限定 5 到 7 章，每章只回答一个子问题",
+      "minItems": 2,
+      "maxItems": 8,
+      "description": "正文章节列表（紧凑短片 2–3 章，深度长片 4–6 章），按三幕抛物线递进排布",
       "items": {
         "type": "object",
         "required": [
@@ -66,7 +66,7 @@
           "chapter_number": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 7
+            "maximum": 8
           },
           "chapter_title": {
             "type": "string"

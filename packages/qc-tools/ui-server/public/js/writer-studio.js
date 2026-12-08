@@ -94,8 +94,8 @@
       document.getElementById('writerProjectIdBadge').textContent = projectId;
       // 切换工程时彻底清空上一个工程残留的表单脏数据
       document.getElementById('wInputTitle').value = '';
-      document.getElementById('wInputDuration').value = '25';
-      document.getElementById('wInputChapterCount').value = '6';
+      document.getElementById('wInputDuration').value = '5';
+      document.getElementById('wInputChapterCount').value = '3';
       document.getElementById('wBriefCoreQuestion').value = '';
       document.getElementById('wBriefShortAnswer').value = '';
       document.getElementById('wBriefScope').value = '';
@@ -117,6 +117,7 @@
       pendingHumanizeMeta = null;
       updateHumanizeVersionUI(null);
       if (typeof resetEditorialRevisionWorkbench === 'function') resetEditorialRevisionWorkbench();
+      if (typeof resetWriterAutopilot === 'function') resetWriterAutopilot('switch_project');
       for (let s = 1; s <= 5; s++) setWriterStepStatus(s, '', 'clear');
       currentChapterIndex = 0;
       refreshWriterPromptsButtonStatus(projectId);
@@ -138,8 +139,8 @@
           updateActiveProjectTitleUI(isBlankDraft && !data.brief?.title ? '' : title);
 
           if (data.brief) {
-            document.getElementById('wInputDuration').value = data.brief.target_duration_minutes || (data.finalScript?.estimated_duration_minutes || 25);
-            document.getElementById('wInputChapterCount').value = data.brief.planned_chapter_count || (data.outline?.chapters?.length || 6);
+            document.getElementById('wInputDuration').value = data.brief.target_duration_minutes || (data.finalScript?.estimated_duration_minutes || 5);
+            document.getElementById('wInputChapterCount').value = data.brief.planned_chapter_count || (data.outline?.chapters?.length || 3);
             document.getElementById('wBriefCoreQuestion').value = isBlankDraft
               ? (data.brief.core_question || '')
               : (data.brief.core_question || (title ? `为什么${title}？背后的底层机制与历史脉络是什么？` : ''));
@@ -376,10 +377,82 @@
       }
     }
 
+    function formatUrlSyncNotice(data) {
+      const notes = [];
+      if (Array.isArray(data?.expandedUrls) && data.expandedUrls.length) {
+        notes.push(`已自动读取 ${data.expandedUrls.length} 条补充链接正文`);
+      }
+      if (Array.isArray(data?.failedUrls) && data.failedUrls.length) {
+        notes.push(`有 ${data.failedUrls.length} 条链接受付费墙或访问限制未能自动抓取（${data.failedUrls.map((f) => f.url).join('、')}）`);
+      }
+      return notes.join('；');
+    }
+
+    async function aiExtractMaterialUrls() {
+      const statusStep = currentWriterStep || 1;
+      const materials = document.getElementById('wInputMaterials').value.trim();
+      if (!materials || !/https?:\/\//i.test(materials)) {
+        const msg = '请先在资料框中粘贴至少一条 http(s):// 链接';
+        showToast('⚠️ ' + msg);
+        alert(msg);
+        return;
+      }
+      const btn = document.getElementById('btnExtractMaterialUrls');
+      const task = startWriterAiTask(statusStep, btn, {
+        loadingLabel: '正在读取链接...',
+        statusMessage: '🔗 正在读取资料框中粘贴的网页链接正文，请稍候...',
+        toastMessage: '🔗 正在自动读取粘贴链接正文...',
+        restoreHtml: '<span>🔗 读取链接</span>',
+      });
+      try {
+        const res = await fetch('/api/writer/ai/extract-material-urls?project=' + activeProjectId, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ materials }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          if (typeof data.materials === 'string') {
+            document.getElementById('wInputMaterials').value = data.materials;
+            if (!writerData) writerData = {};
+            writerData.materials = data.materials;
+            document.getElementById('wMaterialWordCount').textContent = '已就绪资料：' + data.materials.length + ' 字';
+          }
+          setWriterPersistenceStatus('saved');
+          const expandedCount = data.expandedUrls?.length || 0;
+          const failedCount = data.failedUrls?.length || 0;
+          if (expandedCount > 0) {
+            const msg = `✅ 已成功读取 ${expandedCount} 条链接正文并写入资料库` + (failedCount ? `（另有 ${failedCount} 条受网站限制未抓到）` : '');
+            task.finish(true, msg);
+            showToast(msg);
+          } else if (failedCount > 0) {
+            const msg = `⚠️ ${failedCount} 条链接受付费墙或访问限制未能读取正文，建议复制该文章核心段落粘贴进来`;
+            task.finish(false, msg);
+            showToast(msg);
+          } else {
+            const msg = 'ℹ️ 当前资料框中的链接均已读取过或已附带正文，无需重复抓取';
+            task.finish(true, msg);
+            showToast(msg);
+          }
+        } else {
+          const errMsg = '读取链接失败: ' + (data.error || `HTTP ${res.status || '响应异常'}`);
+          task.finish(false, errMsg);
+          showToast('❌ ' + errMsg);
+        }
+      } catch (err) {
+        const errMsg = '读取链接异常: ' + err.message;
+        task.finish(false, errMsg);
+        showToast('❌ ' + errMsg);
+      } finally {
+        task.finish(false);
+      }
+    }
+
     // 渲染证据卡列表
     async function aiAutoResearchMaterials() {
       const statusStep = currentWriterStep || 1;
       const title = document.getElementById('wInputTitle').value.trim();
+      const existingMaterials = document.getElementById('wInputMaterials').value.trim();
       if (!title) {
         const msg = '请先在上方输入视频题目（例如：为什么日本旅馆总有那么多小碟子？）';
         setWriterStepStatus(statusStep, msg, 'error');
@@ -401,6 +474,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             title,
+            materials: existingMaterials,
             model,
             apiKey: visualConfig.apiKey,
             baseUrl: visualConfig.baseUrl,
@@ -436,9 +510,9 @@
 
     function recommendWriterChapterCount(durationMin) {
       const d = Number(durationMin);
-      if (!Number.isFinite(d) || d <= 0) return 6;
+      if (!Number.isFinite(d) || d <= 0) return 3;
       const clamped = Math.min(60, Math.max(3, d));
-      if (clamped <= 6) return 2;
+      if (clamped <= 3) return 2;
       if (clamped <= 10) return 3;
       if (clamped <= 15) return 4;
       if (clamped <= 22) return 5;
@@ -455,10 +529,11 @@
       }
     }
 
-    async function aiGenerateBrief() {
+    async function aiGenerateBrief(options = {}) {
+      const { silentModal = false } = options || {};
       const title = document.getElementById('wInputTitle').value.trim();
       const materials = document.getElementById('wInputMaterials').value.trim();
-      const duration = parseInt(document.getElementById('wInputDuration').value, 10) || 25;
+      const duration = parseInt(document.getElementById('wInputDuration').value, 10) || 5;
       const plannedChapterCount = parseInt(document.getElementById('wInputChapterCount').value, 10) || recommendWriterChapterCount(duration);
       const model = document.getElementById('wInputModel').value;
       const btn = document.getElementById('btnAiBrief');
@@ -467,8 +542,8 @@
         const msg = '请在左侧填入视频标题！';
         setWriterStepStatus(1, msg, 'error');
         showToast('⚠️ ' + msg);
-        alert(msg);
-        return;
+        if (!silentModal) alert(msg);
+        return { ok: false, error: msg };
       }
 
       const isAutoResearching = !materials && !writerData?.materials;
@@ -513,43 +588,62 @@
           writerData.materials = data.researchedMaterials || materials || writerData.materials;
           setWriterPersistenceStatus('saved');
 
+          const urlNote = formatUrlSyncNotice(data);
           if (data.researchedMaterials) {
             document.getElementById('wInputMaterials').value = data.researchedMaterials;
             document.getElementById('wMaterialWordCount').textContent = '已自动考证补充 ' + data.researchedMaterials.length + ' 字事实资料';
-            task.finish(true, '✅ 已自动补充事实资料并生成 Brief 立项');
-            showToast('🌐 已自动调查事实真相并补充资料库，Brief 生成完毕！');
+            task.finish(true, '✅ 已自动补充事实资料并生成 Brief 立项' + (urlNote ? `（${urlNote}）` : ''));
+            showToast('🌐 已自动读取补充资料并生成 Brief 立项！');
           } else {
-            task.finish(true, '✅ Brief 立项已生成并保存');
-            showToast('✅ Brief 立项已成功生成！');
+            task.finish(true, '✅ Brief 立项已生成并保存' + (urlNote ? `（${urlNote}）` : ''));
+            showToast(urlNote ? `✅ Brief 已生成（${urlNote}）` : '✅ Brief 立项已成功生成！');
           }
-          showCompletionModal({
-            icon: '📋',
-            title: 'Brief 立项生成已完成',
-            message: data.researchedMaterials ? '已自动调查补充事实资料并生成 Brief 立项！' : 'Brief 立项已生成并保存！',
-          });
-        } else {
-          const errMsg = '生成 Brief 失败: ' + (data.error || `HTTP ${res.status || '大模型返回格式异常'}`);
-          task.finish(false, errMsg);
-          showToast('❌ ' + errMsg);
-          alert(errMsg);
+          const resultPayload = {
+            ok: true,
+            brief: data.brief,
+            researchedMaterials: data.researchedMaterials,
+            expandedUrls: data.expandedUrls || [],
+            failedUrls: data.failedUrls || [],
+          };
+          if (!silentModal) {
+            if (typeof openWriterStepReviewModal === 'function') {
+              openWriterStepReviewModal('step1', resultPayload);
+            } else {
+              showCompletionModal({
+                icon: '📋',
+                title: 'Brief 立项生成已完成',
+                message: data.researchedMaterials ? '已自动读取补充事实资料并生成 Brief 立项！' : 'Brief 立项已生成并保存！',
+                detail: urlNote || '',
+              });
+            }
+          }
+          return resultPayload;
         }
+        const errMsg = '生成 Brief 失败: ' + (data.error || `HTTP ${res.status || '大模型返回格式异常'}`);
+        task.finish(false, errMsg);
+        showToast('❌ ' + errMsg);
+        if (!silentModal) alert(errMsg);
+        return { ok: false, error: errMsg };
       } catch (err) {
         const errMsg = '请求失败: ' + err.message;
         task.finish(false, errMsg);
         showToast('❌ ' + errMsg);
-        alert(errMsg);
+        if (!silentModal) alert(errMsg);
+        return { ok: false, error: errMsg };
       } finally {
         task.finish(false);
       }
     }
 
-    async function autoVerifyPendingEvidence(projectId) {
+    async function autoVerifyPendingEvidence(projectId, options = {}) {
+      const { silentModal = false } = options || {};
       if (verifyingEvidenceProjectId || !writerData?.evidenceCards?.some(
         (card) => card.claim_type === 'unverified_fact' && !card.verification_checked_at
-      )) return;
+      )) return { ok: true, checked: 0, verified: 0, remaining: 0 };
       verifyingEvidenceProjectId = projectId;
       let checked = 0;
       let verified = 0;
+      let remaining = 0;
       try {
         showToast('🔎 正在用 Tavily 自动核查待核查事实...');
         for (let batch = 0; batch < 100; batch++) {
@@ -566,6 +660,7 @@
           if (!data.ok) throw new Error(data.errors?.join('；') || data.error || '自动核查失败');
           checked += data.checkedCount || 0;
           verified += data.verifiedCount || 0;
+          remaining = data.remainingCount || 0;
           if (activeProjectId === projectId && Array.isArray(data.evidenceCards)) {
             writerData.evidenceCards = data.evidenceCards;
             renderEvidenceCardsList();
@@ -574,22 +669,27 @@
         }
         if (checked) {
           showToast('🔎 自动核查完成：核查 ' + checked + ' 张，通过 ' + verified + ' 张；其余未通过本次核查。');
-          showCompletionModal({
-            icon: '🔎',
-            title: '证据卡自动核查已完成',
-            message: '共核查 ' + checked + ' 张卡片，通过 ' + verified + ' 张。',
-            detail: checked > verified ? '未通过自动核查的卡片已保留为人工复核候选。' : '全部待核查卡片均已通过核验！',
-          });
+          if (!silentModal) {
+            showCompletionModal({
+              icon: '🔎',
+              title: '证据卡自动核查已完成',
+              message: '共核查 ' + checked + ' 张卡片，通过 ' + verified + ' 张。',
+              detail: checked > verified ? '未通过自动核查的卡片已保留为人工复核候选。' : '全部待核查卡片均已通过核验！',
+            });
+          }
         }
+        return { ok: true, checked, verified, remaining };
       } catch (error) {
         console.error('自动核查证据卡失败:', error);
         showToast('⚠️ 自动核查暂停：' + error.message);
+        return { ok: false, checked, verified, error: error.message };
       } finally {
         verifyingEvidenceProjectId = null;
       }
     }
 
-    async function aiExtractEvidence() {
+    async function aiExtractEvidence(options = {}) {
+      const { silentModal = false, awaitVerify = false } = options || {};
       const brief = readWriterBriefFromForm();
       const title = brief.title;
       const materials = document.getElementById('wInputMaterials').value.trim();
@@ -600,8 +700,8 @@
         const msg = '请先填入视频标题（可在左栏或「参数与资料」抽屉中填写）！';
         setWriterStepStatus(2, msg, 'error');
         showToast('⚠️ ' + msg);
-        alert(msg);
-        return;
+        if (!silentModal) alert(msg);
+        return { ok: false, error: msg };
       }
 
       const isAutoResearching = !materials && !writerData?.materials;
@@ -636,33 +736,69 @@
           renderEvidenceCardsList();
           setWriterPersistenceStatus('saved');
 
+          const urlNote = formatUrlSyncNotice(data);
           if (data.researchedMaterials) {
             document.getElementById('wInputMaterials').value = data.researchedMaterials;
             document.getElementById('wMaterialWordCount').textContent = '已自动考证补充 ' + data.researchedMaterials.length + ' 字事实资料';
-            task.finish(true, '✅ 已自动补全资料并提取 ' + data.evidenceCards.length + ' 张证据卡');
-            showToast('🌐 事实真相调查完毕，已成功抽取 ' + data.evidenceCards.length + ' 张证据卡！');
+            task.finish(true, '✅ 已自动补全资料并提取 ' + data.evidenceCards.length + ' 张证据卡' + (urlNote ? `（${urlNote}）` : ''));
+            showToast('🌐 已读取补充资料并成功抽取 ' + data.evidenceCards.length + ' 张证据卡！');
           } else {
-            task.finish(true, '✅ 已成功提取 ' + data.evidenceCards.length + ' 张独立证据卡');
-            showToast('✅ 已成功提取 ' + data.evidenceCards.length + ' 张独立证据卡！');
+            task.finish(true, '✅ 已成功提取 ' + data.evidenceCards.length + ' 张独立证据卡' + (urlNote ? `（${urlNote}）` : ''));
+            showToast(urlNote ? `✅ 已提取 ${data.evidenceCards.length} 张证据卡（${urlNote}）` : '✅ 已成功提取 ' + data.evidenceCards.length + ' 张独立证据卡！');
           }
-          showCompletionModal({
-            icon: '🃏',
-            title: '证据卡提取已完成',
-            message: '已成功提取 ' + data.evidenceCards.length + ' 张独立证据卡！',
-            detail: data.pendingEvidenceCount ? ('其中 ' + data.pendingEvidenceCount + ' 张待核查卡片将在后台自动核验。') : '',
-          });
-          if (data.pendingEvidenceCount) void autoVerifyPendingEvidence(activeProjectId);
-        } else {
-          const errMsg = '提取证据卡失败: ' + (data.error || `HTTP ${res.status || '格式异常'}`);
-          task.finish(false, errMsg);
-          showToast('❌ ' + errMsg);
-          alert(errMsg);
+
+          let verifyResult = null;
+          if (data.pendingEvidenceCount) {
+            if (awaitVerify || (!silentModal && typeof openWriterStepReviewModal === 'function')) {
+              setWriterStepStatus(2, `🔎 正在用 Tavily 自动核查 ${data.pendingEvidenceCount} 张待核查卡片，请稍候...`, 'loading');
+              verifyResult = await autoVerifyPendingEvidence(activeProjectId, { silentModal: true });
+            } else {
+              void autoVerifyPendingEvidence(activeProjectId);
+            }
+          }
+
+          const finalCards = writerData.evidenceCards || [];
+          const pendingCount = finalCards.filter((card) => card.claim_type === 'unverified_fact').length;
+          const approvedCount = finalCards.length - pendingCount;
+          const resultPayload = {
+            ok: true,
+            evidenceCards: finalCards,
+            approvedCount,
+            pendingEvidenceCount: pendingCount,
+            verifyResult,
+            expandedUrls: data.expandedUrls || [],
+            failedUrls: data.failedUrls || [],
+          };
+
+          if (!silentModal) {
+            if (typeof openWriterStepReviewModal === 'function') {
+              openWriterStepReviewModal('step2', resultPayload);
+            } else {
+              const detailParts = [
+                urlNote,
+                data.pendingEvidenceCount ? ('其中 ' + data.pendingEvidenceCount + ' 张待核查卡片将在后台自动核验。') : '',
+              ].filter(Boolean);
+              showCompletionModal({
+                icon: '🃏',
+                title: '证据卡提取已完成',
+                message: '已成功提取 ' + data.evidenceCards.length + ' 张独立证据卡！',
+                detail: detailParts.join(' '),
+              });
+            }
+          }
+          return resultPayload;
         }
+        const errMsg = '提取证据卡失败: ' + (data.error || `HTTP ${res.status || '格式异常'}`);
+        task.finish(false, errMsg);
+        showToast('❌ ' + errMsg);
+        if (!silentModal) alert(errMsg);
+        return { ok: false, error: errMsg };
       } catch (err) {
         const errMsg = '请求失败: ' + err.message;
         task.finish(false, errMsg);
         showToast('❌ ' + errMsg);
-        alert(errMsg);
+        if (!silentModal) alert(errMsg);
+        return { ok: false, error: errMsg };
       } finally {
         task.finish(false);
       }
@@ -692,7 +828,8 @@
       setWriterStep(3);
     }
 
-    async function aiBuildOutline() {
+    async function aiBuildOutline(options = {}) {
+      const { silentModal = false } = options || {};
       const model = document.getElementById('wInputModel').value;
       const btn = document.getElementById('btnAiOutline');
       const task = startWriterAiTask(3, btn, {
@@ -718,6 +855,11 @@
         if (res.ok && data.ok && data.outline) {
           if (!writerData) writerData = {};
           writerData.outline = data.outline;
+          if (data.researchedMaterials) {
+            writerData.materials = data.researchedMaterials;
+            document.getElementById('wInputMaterials').value = data.researchedMaterials;
+            document.getElementById('wMaterialWordCount').textContent = '已自动考证补充 ' + data.researchedMaterials.length + ' 字事实资料';
+          }
           if (Array.isArray(data.evidenceCards)) {
             writerData.evidenceCards = data.evidenceCards;
             renderEvidenceCardsList();
@@ -727,25 +869,41 @@
           renderChapterTabs();
           renderCurrentChapterEditor();
           setWriterPersistenceStatus('saved');
-          task.finish(true, '✅ 已生成 ' + (data.outline?.chapters?.length || 0) + ' 章结构化大纲，请人工审核');
+          const urlNote = formatUrlSyncNotice(data);
+          task.finish(true, '✅ 已生成 ' + (data.outline?.chapters?.length || 0) + ' 章结构化大纲，请人工审核' + (urlNote ? `（${urlNote}）` : ''));
           showToast('✅ 结构化大纲生成完成，请人工审核！');
-          showCompletionModal({
-            icon: '🗂️',
-            title: '结构化大纲生成已完成',
-            message: '已生成 ' + (data.outline?.chapters?.length || 0) + ' 章结构化大纲并保存！',
-            detail: '请人工审核各章子问题与过渡后再进入单章撰写。',
-          });
-        } else {
-          const errMsg = '生成大纲失败: ' + (data.error || `HTTP ${res.status || '大模型异常'}`);
-          task.finish(false, errMsg);
-          showToast('❌ ' + errMsg);
-          alert(errMsg);
+          const resultPayload = {
+            ok: true,
+            outline: data.outline,
+            evidenceCards: writerData.evidenceCards || [],
+            expandedUrls: data.expandedUrls || [],
+            failedUrls: data.failedUrls || [],
+          };
+          if (!silentModal) {
+            if (typeof openWriterStepReviewModal === 'function') {
+              openWriterStepReviewModal('step3', resultPayload);
+            } else {
+              showCompletionModal({
+                icon: '🗂️',
+                title: '结构化大纲生成已完成',
+                message: '已生成 ' + (data.outline?.chapters?.length || 0) + ' 章结构化大纲并保存！',
+                detail: [urlNote, '请人工审核各章子问题与过渡后再进入单章撰写。'].filter(Boolean).join(' '),
+              });
+            }
+          }
+          return resultPayload;
         }
+        const errMsg = '生成大纲失败: ' + (data.error || `HTTP ${res.status || '大模型异常'}`);
+        task.finish(false, errMsg);
+        showToast('❌ ' + errMsg);
+        if (!silentModal) alert(errMsg);
+        return { ok: false, error: errMsg };
       } catch (err) {
         const errMsg = '请求失败: ' + err.message;
         task.finish(false, errMsg);
         showToast('❌ ' + errMsg);
-        alert(errMsg);
+        if (!silentModal) alert(errMsg);
+        return { ok: false, error: errMsg };
       } finally {
         task.finish(false);
       }
@@ -767,7 +925,8 @@
       setWriterStep(4);
     }
 
-    async function aiWriteCurrentChapter() {
+    async function aiWriteCurrentChapter(options = {}) {
+      const { silentModal = false } = options || {};
       const outline = writerData?.outline;
       const targetCh = outline?.chapters?.[currentChapterIndex];
       const model = document.getElementById('wInputModel').value;
@@ -777,8 +936,8 @@
         const msg = '未找到当前章节的大纲规划！请先在阶段 3 生成并确认大纲。';
         setWriterStepStatus(4, msg, 'error');
         showToast('⚠️ ' + msg);
-        alert(msg);
-        return;
+        if (!silentModal) alert(msg);
+        return { ok: false, error: msg };
       }
 
       const chapterNo = targetCh.chapter_number || currentChapterIndex + 1;
@@ -811,26 +970,40 @@
           } else {
             writerData.chapters.push(data.chapter);
           }
+          renderChapterTabs();
           renderCurrentChapterEditor();
           setWriterPersistenceStatus('saved');
           task.finish(true, `✅ 第 ${data.chapter.chapter_number} 章撰写完成并已保存（${data.chapter.word_count} 字）`);
           showToast(`✅ 第 ${data.chapter.chapter_number} 章文案撰写完成（${data.chapter.word_count} 字）！`);
-          showCompletionModal({
-            icon: '✍️',
-            title: '第 ' + data.chapter.chapter_number + ' 章撰写已完成',
-            message: '第 ' + data.chapter.chapter_number + ' 章文案撰写完成并已保存（共 ' + data.chapter.word_count + ' 字）。',
-          });
-        } else {
-          const errMsg = '撰写章节失败: ' + (data.error || `HTTP ${res.status || '大模型异常'}`);
-          task.finish(false, errMsg);
-          showToast('❌ ' + errMsg);
-          alert(errMsg);
+          const resultPayload = {
+            ok: true,
+            chapter: data.chapter,
+            chapterIndex: currentChapterIndex,
+          };
+          if (!silentModal) {
+            if (typeof openWriterStepReviewModal === 'function') {
+              openWriterStepReviewModal('step4_chapter', resultPayload);
+            } else {
+              showCompletionModal({
+                icon: '✍️',
+                title: '第 ' + data.chapter.chapter_number + ' 章撰写已完成',
+                message: '第 ' + data.chapter.chapter_number + ' 章文案撰写完成并已保存（共 ' + data.chapter.word_count + ' 字）。',
+              });
+            }
+          }
+          return resultPayload;
         }
+        const errMsg = '撰写章节失败: ' + (data.error || `HTTP ${res.status || '大模型异常'}`);
+        task.finish(false, errMsg);
+        showToast('❌ ' + errMsg);
+        if (!silentModal) alert(errMsg);
+        return { ok: false, error: errMsg };
       } catch (err) {
         const errMsg = '请求失败: ' + err.message;
         task.finish(false, errMsg);
         showToast('❌ ' + errMsg);
-        alert(errMsg);
+        if (!silentModal) alert(errMsg);
+        return { ok: false, error: errMsg };
       } finally {
         task.finish(false);
       }

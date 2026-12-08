@@ -30,9 +30,9 @@ export function resolveBrowserExecutable() {
 }
 
 const hasHighMemory = os.totalmem() >= 14 * 1024 * 1024 * 1024;
-export const DEFAULT_RENDER_CONCURRENCY = hasHighMemory ? 6 : 3;
+export const DEFAULT_RENDER_CONCURRENCY = hasHighMemory ? 8 : 3;
 export const DEFAULT_CHUNK_FRAMES = 3600; // 30fps 下每段 2 分钟（3600 帧）
-export const DEFAULT_PARALLEL_CHUNKS = 1; // 单路分段顺序渲染 × 6 并发：只开 1 个 Chrome + 1 个 OffthreadVideo 解码器，独享 1GB 缓存
+export const DEFAULT_PARALLEL_CHUNKS = 1; // 单路分段顺序渲染，共用 1 个 Chrome 和 OffthreadVideo 缓存
 
 export function isRetryableRenderDiagnostic(diagnostics) {
   const text = String(diagnostics || '');

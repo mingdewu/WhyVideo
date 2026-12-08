@@ -19,8 +19,11 @@ let savedFinalScriptText = '';
       return String(script?.full_narration_text || script?.content || (script?.approved_narration_sentences || []).join('\n')).trim();
     }
 
-    async function aiFinalizeFullScript() {
-      if (pendingFinalizedScript && !window.confirm('已有待审阅的统稿结果，重新生成会丢弃该结果。是否继续？')) return;
+    async function aiFinalizeFullScript(options = {}) {
+      const { silentModal = false, skipOverwriteConfirm = false } = options || {};
+      if (!skipOverwriteConfirm && pendingFinalizedScript && !window.confirm('已有待审阅的统稿结果，重新生成会丢弃该结果。是否继续？')) {
+        return { ok: false, cancelled: true };
+      }
       const projectId = activeProjectId;
       const before = document.getElementById('wFinalScriptFullText').value;
       const btn = document.getElementById('btnAiFinalize');
@@ -40,7 +43,7 @@ let savedFinalScriptText = '';
         if (activeProjectId !== projectId) {
           task.finish(false, '工程已切换，本次统稿结果未保存。');
           showToast('工程已切换，本次统稿结果未保存。');
-          return;
+          return { ok: false, error: '工程已切换，本次统稿结果未保存。' };
         }
         pendingFinalizedScript = { projectId, before, result: data.finalScript, fallback: data.usedFallback };
         const note = document.getElementById('wFinalizeReviewNote');
@@ -52,17 +55,30 @@ let savedFinalScriptText = '';
         document.getElementById('wStep5MainStage')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         task.finish(true, data.usedFallback ? '✅ 章节合并稿已生成（待审阅替换）' : '✅ 统稿结果已生成，请审阅对比后确认替换');
         showToast('统稿结果已生成，请先审阅并确认。');
-        showCompletionModal({
-          icon: '🤖',
-          title: 'AI 全文统稿已完成',
-          message: data.usedFallback ? '章节合并稿已生成（模型未返回完整统稿，请复核）。' : '全文去重、去伪结尾与统稿结果已生成！',
-          detail: '请先审阅左右对比差异，确认后点击「✅ 确认替换并保存」。',
-        });
+        const resultPayload = {
+          ok: true,
+          finalScript: data.finalScript,
+          usedFallback: Boolean(data.usedFallback),
+        };
+        if (!silentModal) {
+          if (typeof openWriterStepReviewModal === 'function') {
+            openWriterStepReviewModal('step5', resultPayload);
+          } else {
+            showCompletionModal({
+              icon: '🤖',
+              title: 'AI 全文统稿已完成',
+              message: data.usedFallback ? '章节合并稿已生成（模型未返回完整统稿，请复核）。' : '全文去重、去伪结尾与统稿结果已生成！',
+              detail: '请先审阅左右对比差异，确认后点击「✅ 确认替换并保存」。',
+            });
+          }
+        }
+        return resultPayload;
       } catch (err) {
         const errMsg = '全文统稿失败: ' + err.message;
         task.finish(false, errMsg);
         showToast('❌ ' + errMsg);
-        alert(errMsg);
+        if (!silentModal) alert(errMsg);
+        return { ok: false, error: errMsg };
       } finally {
         task.finish(false);
       }
@@ -186,8 +202,8 @@ let savedFinalScriptText = '';
         title: document.getElementById('wInputTitle').value.trim(),
         core_question: document.getElementById('wBriefCoreQuestion').value.trim(),
         short_answer: document.getElementById('wBriefShortAnswer').value.trim(),
-        target_duration_minutes: parseInt(document.getElementById('wInputDuration').value, 10) || 25,
-        planned_chapter_count: parseInt(document.getElementById('wInputChapterCount').value, 10) || 6,
+        target_duration_minutes: parseInt(document.getElementById('wInputDuration').value, 10) || 5,
+        planned_chapter_count: parseInt(document.getElementById('wInputChapterCount').value, 10) || 3,
         scope: { ...brief?.scope, time_range: document.getElementById('wBriefScope').value.trim() },
         taboos_and_exclusions: document.getElementById('wBriefTaboos').value.split(/[、,，\n]+/).filter(Boolean),
       };

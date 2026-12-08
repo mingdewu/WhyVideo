@@ -1,9 +1,11 @@
 // writer-views.js — shared classic-script scope; loaded before studio initialization.
 function renderEvidenceCardsList() {
       const container = document.getElementById('wEvidenceCardsList');
+      const arcSummaryEl = document.getElementById('wEvidenceArcSummary');
       if (!container) return;
       const cards = writerData?.evidenceCards || [];
       if (cards.length === 0) {
+        if (arcSummaryEl) arcSummaryEl.classList.add('hidden');
         const hasScript = Boolean(writerData?.finalScript && (writerData.finalScript.total_word_count > 0 || writerData.finalScript.script_segments));
         if (hasScript) {
           container.innerHTML = `
@@ -36,6 +38,39 @@ function renderEvidenceCardsList() {
         author_interpretation: '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-accent-soft text-accent border border-accent-line">作者个人推论</span>',
       };
 
+      const narrativeRoleMeta = {
+        hook_contrast: { label: '🪝 反差切口', cls: 'bg-accent-soft text-accent border-accent-line' },
+        foundation: { label: '🏛️ 立基座', cls: 'bg-info-soft text-info border-info-line' },
+        conflict_ledger: { label: '⚡ 冲突账本', cls: 'bg-warn-soft text-warn border-warn-line' },
+        foil_comparison: { label: '⚖️ 参照对比', cls: 'bg-ok-soft text-ok border-ok-line' },
+      };
+
+      if (arcSummaryEl) {
+        const counts = { hook_contrast: 0, foundation: 0, conflict_ledger: 0, foil_comparison: 0 };
+        let taggedCount = 0;
+        cards.forEach((c) => {
+          if (c?.narrative_role && counts[c.narrative_role] !== undefined) {
+            counts[c.narrative_role]++;
+            taggedCount++;
+          }
+        });
+        arcSummaryEl.classList.remove('hidden');
+        if (taggedCount === 0) {
+          arcSummaryEl.innerHTML = '<span class="text-ink-muted">📐 抛物线角色分布：当前为旧版证据卡（尚未标注角色，重新提取后将自动标注「反差切口 / 立基座 / 冲突账本 / 参照对比」）。</span>';
+        } else {
+          const missing = [];
+          if (counts.conflict_ledger === 0) missing.push('冲突账本');
+          if (counts.foil_comparison === 0) missing.push('参照对比');
+          const pills = Object.entries(narrativeRoleMeta)
+            .map(([k, m]) => `<span class="px-2 py-0.5 rounded border text-[10px] font-bold ${m.cls}">${m.label} ${counts[k]}</span>`)
+            .join('');
+          const hint = missing.length
+            ? `<span class="text-warn font-semibold">💡 缺「${missing.join('、')}」硬料，建议补充或保持 3–5 分钟短片</span>`
+            : '<span class="text-ok font-semibold">✅ 抛物线起伏素材齐备</span>';
+          arcSummaryEl.innerHTML = `<div class="flex items-center gap-1.5 flex-wrap"><span class="text-ink-secondary font-bold">📐 起伏分布：</span>${pills}</div>${hint}`;
+        }
+      }
+
       container.innerHTML = cards
         .map(
           (c, idx) => `
@@ -43,6 +78,9 @@ function renderEvidenceCardsList() {
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="font-mono font-bold text-warn">${c.evidence_id || 'EV-' + String(idx + 1).padStart(3, '0')}</span>
+              ${c.narrative_role && narrativeRoleMeta[c.narrative_role]
+                ? `<span class="px-2 py-0.5 rounded text-[10px] font-bold border ${narrativeRoleMeta[c.narrative_role].cls}">${narrativeRoleMeta[c.narrative_role].label}</span>`
+                : ''}
               ${c.verification_status === 'human_approved'
                 ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-ok-soft text-ok border border-ok-line">人工复核通过</span>'
                 : c.claim_type === 'verified_fact' && !hasEvidenceSourceUrl(c)
@@ -175,6 +213,25 @@ function renderEvidenceCardsList() {
 
       const escAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       const isHydrated = Boolean(outline._hydrated_from_script);
+      const resolveOutlineArcBadge = (ch, idx, total) => {
+        const rawRole = String(ch?.arc_role || '').toLowerCase();
+        if (rawRole.includes('foundation')) {
+          return '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-info-soft text-info border border-info-line shrink-0">🏛️ 立基座</span>';
+        }
+        if (rawRole.includes('twist') || rawRole.includes('conflict')) {
+          return '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-warn-soft text-warn border border-warn-line shrink-0">⚡ 大拐弯·揭账本</span>';
+        }
+        if (rawRole.includes('foil') || rawRole.includes('payoff')) {
+          return '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-ok-soft text-ok border border-ok-line shrink-0">⚖️ 参照穿透</span>';
+        }
+        if (idx === 0) {
+          return '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-info-soft text-info border border-info-line shrink-0">① 立基座</span>';
+        }
+        if (idx === total - 1) {
+          return '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-ok-soft text-ok border border-ok-line shrink-0">③ 参照穿透</span>';
+        }
+        return '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-warn-soft text-warn border border-warn-line shrink-0">② 大拐弯·揭账本</span>';
+      };
 
       listEl.innerHTML = (isHydrated
         ? '<div class="p-2 rounded-lg bg-accent-soft border border-accent-line text-[11px] text-accent">💡 当前大纲已由定稿文案自动提取映射，你可以直接修改任意字段后点击「💾 保存大纲修改」：</div>'
@@ -185,6 +242,7 @@ function renderEvidenceCardsList() {
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 flex-1 min-w-0">
               <span class="px-2 py-0.5 rounded bg-accent-soft text-accent border border-accent-line font-mono text-[10px] font-black shrink-0">第 ${ch.chapter_number || i + 1} 章</span>
+              ${resolveOutlineArcBadge(ch, i, chapters.length)}
               <input type="text" data-field="chapter_title" value="${escAttr(ch.chapter_title)}" placeholder="章节标题..."
                 class="flex-1 min-w-0 bg-input text-ink font-bold text-xs px-2.5 py-1 rounded-lg border border-line focus:outline-none focus:border-ink" />
             </div>

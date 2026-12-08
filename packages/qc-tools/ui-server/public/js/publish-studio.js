@@ -301,12 +301,14 @@ function updatePublishLanguageUi(lang = publishActiveLang) {
   if (foreignCaptionBar) foreignCaptionBar.classList.toggle('hidden', lang === 'zh');
   const translateSrtBtn = document.getElementById('publishTranslateSrtBtn');
   if (translateSrtBtn && !translateSrtBtn.disabled) {
-    translateSrtBtn.textContent = lang === 'ja' ? '🌐 一键翻译中文字幕 → 日语字幕 (.srt)' : '🌐 一键翻译中文字幕 → 英语字幕 (.srt)';
+    translateSrtBtn.textContent = lang === 'ja' ? '🌐 按中文字幕时间轴生成日语字幕' : '🌐 按中文字幕时间轴生成英语字幕';
   }
   const srtStatusEl = document.getElementById('publishCaptionTranslateStatus');
   if (srtStatusEl) srtStatusEl.textContent = '';
   const dubBox = document.getElementById('publishForeignDubBox');
   if (dubBox) dubBox.classList.toggle('hidden', lang === 'zh');
+  const narrationBox = document.getElementById('publishForeignNarrationBox');
+  if (narrationBox) narrationBox.classList.toggle('hidden', lang === 'zh');
   const dubLangBadge = document.getElementById('publishForeignDubLangBadge');
   if (dubLangBadge) dubLangBadge.textContent = meta.label;
 }

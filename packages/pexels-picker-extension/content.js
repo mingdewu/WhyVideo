@@ -30,32 +30,6 @@
     ? sessionState.rowIdx
     : (hashMatch ? Number(hashMatch[1]) : savedRow);
 
-  const ensureBanner = () => {
-    if (document.getElementById('whyvideo-pexels-banner')) return;
-    const banner = document.createElement('div');
-    banner.id = 'whyvideo-pexels-banner';
-    banner.style.cssText = [
-      'position:fixed',
-      'top:12px',
-      'left:50%',
-      'transform:translateX(-50%)',
-      'z-index:2147483647',
-      'background:rgba(15,23,42,0.92)',
-      'color:#fff',
-      'padding:8px 16px',
-      'border-radius:9999px',
-      'font-size:12px',
-      'font-weight:700',
-      'box-shadow:0 8px 24px rgba(0,0,0,0.35)',
-      'display:flex',
-      'align-items:center',
-      'gap:10px',
-      'backdrop-filter:blur(8px)',
-    ].join(';');
-    banner.innerHTML = '<span>🎬 WhyVideo 选片模式：点击任意视频卡片上的绿色「🎯 选入分镜」按钮，将自动回填 1080p 链接并关闭小窗</span>';
-    document.body.appendChild(banner);
-  };
-
   const extractVideoId = (container) => {
     const link = container.querySelector('a[href*="/video/"]') || (container.matches('a[href*="/video/"]') ? container : null);
     if (link) {
@@ -167,7 +141,6 @@
   };
 
   const scanCards = () => {
-    ensureBanner();
     document.querySelectorAll('article').forEach((art) => attachPickButton(art));
     document.querySelectorAll('[data-testid="video-player"], [class*="VideoPlayer"]').forEach((player) => {
       attachPickButton(player);

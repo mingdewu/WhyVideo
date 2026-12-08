@@ -1,4 +1,4 @@
-import { downloadUrlAsset, getDownloadProgress } from '../lib/download-service.mjs';
+import { downloadUrlAsset, getDownloadProgress, withProjectCommitLock } from '../lib/download-service.mjs';
 import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
@@ -59,6 +59,7 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       chapterRef = '',
       keywordModel: overrideModel = '',
       excludeKeyword = '',
+      recentKeywords = [],
       lang = 'zh',
       selectOnly = false,
       keyword: selectedKw = '',
@@ -70,18 +71,21 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     if (selectOnly && selectedKw && sceneId) {
       if (persist && fs.existsSync(curPaths.manifestPath)) {
         try {
-          const mf = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
-          const targetScene = (mf.scenes || []).find((s) => s.scene_id === sceneId);
-          if (targetScene) {
-            targetScene.selected_search_keyword = String(selectedKw).trim();
-            targetScene.selected_search_keyword_lang = normalizedLang;
-            targetScene.search_keywords_by_lang = {
-              ...(targetScene.search_keywords_by_lang || {}),
-              [normalizedLang]: String(selectedKw).trim(),
-            };
-            targetScene.search_keyword_candidates = [String(selectedKw).trim()];
-            fs.writeFileSync(curPaths.manifestPath, JSON.stringify(mf, null, 2), 'utf8');
-          }
+          await withProjectCommitLock(targetProj, async () => {
+            if (!fs.existsSync(curPaths.manifestPath)) return;
+            const mf = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
+            const targetScene = (mf.scenes || []).find((s) => s.scene_id === sceneId);
+            if (targetScene) {
+              targetScene.selected_search_keyword = String(selectedKw).trim();
+              targetScene.selected_search_keyword_lang = normalizedLang;
+              targetScene.search_keywords_by_lang = {
+                ...(targetScene.search_keywords_by_lang || {}),
+                [normalizedLang]: String(selectedKw).trim(),
+              };
+              targetScene.search_keyword_candidates = [String(selectedKw).trim()];
+              fs.writeFileSync(curPaths.manifestPath, JSON.stringify(mf, null, 2), 'utf8');
+            }
+          });
         } catch (persistErr) {
           console.warn('[extract-search-keywords selectOnly persist warning]:', persistErr.message);
         }
@@ -101,6 +105,9 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     if (overrideModel && String(overrideModel).trim()) {
       normalizedCfg.keywordModel = String(overrideModel).trim();
     }
+    const cleanRecentKeywords = Array.isArray(recentKeywords)
+      ? recentKeywords.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 10)
+      : [];
     try {
       const result = await callSearchKeywordExtractor(
         normalizedCfg,
@@ -109,22 +116,26 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
         chapterRef,
         curPaths.projectDir,
         excludeKeyword,
-        normalizedLang
+        normalizedLang,
+        cleanRecentKeywords
       );
       if (persist && sceneId && fs.existsSync(curPaths.manifestPath)) {
         try {
-          const mf = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
-          const targetScene = (mf.scenes || []).find((s) => s.scene_id === sceneId);
-          if (targetScene) {
-            targetScene.selected_search_keyword = result.keyword;
-            targetScene.selected_search_keyword_lang = result.lang || normalizedLang;
-            targetScene.search_keywords_by_lang = {
-              ...(targetScene.search_keywords_by_lang || {}),
-              [result.lang || normalizedLang]: result.keyword,
-            };
-            targetScene.search_keyword_candidates = [result.keyword];
-            fs.writeFileSync(curPaths.manifestPath, JSON.stringify(mf, null, 2), 'utf8');
-          }
+          await withProjectCommitLock(targetProj, async () => {
+            if (!fs.existsSync(curPaths.manifestPath)) return;
+            const mf = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
+            const targetScene = (mf.scenes || []).find((s) => s.scene_id === sceneId);
+            if (targetScene) {
+              targetScene.selected_search_keyword = result.keyword;
+              targetScene.selected_search_keyword_lang = result.lang || normalizedLang;
+              targetScene.search_keywords_by_lang = {
+                ...(targetScene.search_keywords_by_lang || {}),
+                [result.lang || normalizedLang]: result.keyword,
+              };
+              targetScene.search_keyword_candidates = [result.keyword];
+              fs.writeFileSync(curPaths.manifestPath, JSON.stringify(mf, null, 2), 'utf8');
+            }
+          });
         } catch (persistErr) {
           console.warn('[extract-search-keywords persist warning]:', persistErr.message);
         }

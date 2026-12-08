@@ -6,7 +6,7 @@ export const WORDS_PER_MINUTE = 240;
 export function recommendChapterCount(durationMinutes) {
   const raw = Number(durationMinutes);
   const d = Number.isFinite(raw) && raw > 0 ? Math.min(60, Math.max(3, raw)) : 25;
-  if (d <= 6) return 2;
+  if (d <= 3) return 2;
   if (d <= 10) return 3;
   if (d <= 15) return 4;
   if (d <= 22) return 5;
@@ -24,29 +24,39 @@ export function computeScriptLengthBudget({ durationMinutes, chapterCount } = {}
     ? Math.min(8, Math.max(2, Math.round(rawChapters)))
     : recommendChapterCount(clampedDuration);
 
+  const isCompact = clampedDuration <= 8;
   const totalTargetWords = Math.round(clampedDuration * WORDS_PER_MINUTE);
   const totalMinWords = Math.round(totalTargetWords * 0.85);
   const totalMaxWords = Math.round(totalTargetWords * 1.15);
 
-  const openingTargetWords = Math.max(120, Math.min(400, Math.round(totalTargetWords * 0.10)));
-  const openingMinWords = Math.max(100, Math.round(openingTargetWords * 0.8));
-  const openingMaxWords = Math.max(openingMinWords + 40, Math.round(openingTargetWords * 1.2));
+  const openingTargetWords = isCompact
+    ? Math.max(80, Math.min(160, Math.round(totalTargetWords * 0.085)))
+    : Math.max(120, Math.min(400, Math.round(totalTargetWords * 0.10)));
+  const openingMinWords = Math.max(isCompact ? 65 : 100, Math.round(openingTargetWords * 0.8));
+  const openingMaxWords = Math.max(openingMinWords + (isCompact ? 30 : 40), Math.round(openingTargetWords * 1.2));
 
-  const endingTargetWords = Math.max(120, Math.min(450, Math.round(totalTargetWords * 0.11)));
-  const endingMinWords = Math.max(100, Math.round(endingTargetWords * 0.8));
-  const endingMaxWords = Math.max(endingMinWords + 40, Math.round(endingTargetWords * 1.2));
+  const endingTargetWords = isCompact
+    ? Math.max(85, Math.min(170, Math.round(totalTargetWords * 0.09)))
+    : Math.max(120, Math.min(450, Math.round(totalTargetWords * 0.11)));
+  const endingMinWords = Math.max(isCompact ? 70 : 100, Math.round(endingTargetWords * 0.8));
+  const endingMaxWords = Math.max(endingMinWords + (isCompact ? 30 : 40), Math.round(endingTargetWords * 1.2));
 
-  const openingRepairThreshold = Math.min(120, Math.round(openingMinWords * 0.65));
-  const endingRepairThreshold = Math.min(150, Math.round(endingMinWords * 0.7));
+  const openingRepairThreshold = Math.min(isCompact ? 85 : 120, Math.round(openingMinWords * 0.65));
+  const endingRepairThreshold = Math.min(isCompact ? 95 : 150, Math.round(endingMinWords * 0.7));
 
-  const bodyTargetWords = Math.max(resolvedChapters * 200, totalTargetWords - openingTargetWords - endingTargetWords);
+  const bodyTargetWords = Math.max(
+    resolvedChapters * (isCompact ? 180 : 200),
+    totalTargetWords - openingTargetWords - endingTargetWords
+  );
   const chapterTargetWords = Math.round(bodyTargetWords / resolvedChapters);
-  const chapterMinWords = Math.max(180, Math.round(chapterTargetWords * 0.8));
-  const chapterMaxWords = Math.max(chapterMinWords + 80, Math.round(chapterTargetWords * 1.2));
+  const chapterMinWords = Math.max(isCompact ? 150 : 180, Math.round(chapterTargetWords * 0.8));
+  const chapterMaxWords = Math.max(chapterMinWords + (isCompact ? 60 : 80), Math.round(chapterTargetWords * 1.2));
 
   return {
     durationMinutes: clampedDuration,
     chapterCount: resolvedChapters,
+    isCompact,
+    pacingMode: isCompact ? 'compact_short' : 'deep_long',
     totalTargetWords,
     totalMinWords,
     totalMaxWords,
@@ -69,103 +79,117 @@ export function computeScriptLengthBudget({ durationMinutes, chapterCount } = {}
   };
 }
 
+export function getCompactModePromptBlock(budget, stage = 'generic') {
+  if (!budget?.isCompact) return '';
+  const stageHints = {
+    brief: '聚焦 1 个最狠的核心反差切口，规划 2–3 个高密度递进支柱（立基座 → 大拐弯揭账本 → 参照对比穿透），严禁拉长铺垫。',
+    outline: '开篇 20 秒内零铺垫甩反差钩子+分层路线图；每章只打 1 个核心冲突+1 个最狠独占实证，严禁铺陈外围背景；结尾规划为 3 句话一刀切金句收尾，绝不回头逐条复读。',
+    chapter: '快切直入，零背景废话、零常识注水；本章只集中打透 1 个核心矛盾 + 1 个最硬案例/账单对比，写完立刻用 1 句短判断钉死并顺势钩住下一章。',
+    finalize: '开篇控制在 20–30 秒内直击反差；中段快节奏推进，删净所有铺垫废话、免责补丁和重复报数；结尾严格 3 句话左右一刀切收尾（扣回开头靶子 + 点破反差 + 余味金句），绝不回头背诵各章提纲。',
+    opening_ending: '开篇控制在 20–30 秒内直击反差；结尾严格 3 句话左右一刀切收尾（扣回开头靶子 + 点破反差 + 余味金句），绝不回头背诵各章提纲。',
+    generic: '坚持极速反差钩子 + 三幕紧凑推进 + 一刀切收尾，严禁背景铺垫与跨章复读。',
+  };
+  const hint = stageHints[stage] || stageHints.generic;
+  return `【⚡ 紧凑三幕短片模式已自动开启（≤ 8 分钟，当前 ${budget.durationMinutes} 分钟 / ${budget.chapterCount} 章）】：\n${hint}`;
+}
+
 export const WRITER_STYLE_PRESETS = [
   {
     id: 'documentary_rigorous',
-    label: '🎬 严谨纪录片考证风 (出厂默认)',
-    snippet: '【文风预设 · 严谨纪录片考证风】：语言冷静克制、逻辑因果严密、零文学脑补与零虚构，用扎实的时间线、数据与地理/制度机制推进叙事。',
+    label: '🔥 深度剥洋葱考证风 (爆款默认)',
+    snippet: '【文风预设 · 深度剥洋葱考证风】：开局用具体反差细节立稳靶子，叙事有“先给公道立基座 → 关键拐弯揭利益真账本 → 同行/跨界参照物降维对比”的高低起伏；语言干脆笃定、有历史温度与现实锋芒，彻底剔除“可能/也许/未必”的免责声明腔与常识车轱辘话。',
   },
   {
     id: 'humorous_anchor',
     label: '🎭 幽默风趣主播风',
-    snippet: '【文风预设 · 幽默风趣主播风】：擅长生活化类比、机智反讽与接地气吐槽，把枯燥机制讲得像深夜夜宵摊老友聊天般生动上头。',
+    snippet: '【文风预设 · 幽默风趣主播风】：擅长生活化类比、机智反讽与接地气吐槽，把枯燥机制和利益账本讲得像深夜夜宵摊老友聊天般生动上头。',
   },
   {
     id: 'suspense_twist',
     label: '💡 睿智悬疑反转风',
-    snippet: '【文风预设 · 睿智悬疑反转风】：多用短促设问与信息反差，层层剥茧制造悬念与智力爽感，在关键事实处给出强力反转。',
+    snippet: '【文风预设 · 睿智悬疑反转风】：多用短促推进式真设问与信息反差，层层剥茧制造悬念与智力爽感，在关键事实与双标账单处给出强力反转。',
   },
   {
     id: 'colloquial_friend',
     label: '☕ 亲切老友大白话',
-    snippet: '【文风预设 · 亲切老友大白话】：彻底剔除书面公文八股与生硬术语，句式简短口语化，保留自然呼吸感与真诚对话感。',
+    snippet: '【文风预设 · 亲切老友大白话】：彻底剔除书面公文八股与生硬术语，句式简短口语化，保留自然呼吸感、干脆判断与真诚对话感。',
   },
 ];
 
 export const WRITER_REVISION_QUICK_CHIPS = [
   {
+    id: 'strip_hedging',
+    label: '🔪 砍免责去水提锋芒',
+    prompt: '彻底删掉全文中密集的“可能/也许/未必/有待检验/不能代表所有”等防御性免责补丁、跨章重复报数以及大白话常识车轱辘，用干脆笃定的人话陈述事实，补强中段转折与参照对比金句。',
+  },
+  {
     id: 'news_opening',
-    label: '🔥 换时事/新闻开头',
-    prompt: '把开头换成最新相关新闻/现实事件切入，用强反差引出全片核心问题，并在后续章节自然呼应。',
+    label: '🔥 换强反差开头',
+    prompt: '把开头换成具体看得见的反差细节、双标现象或最新事件切入，前30秒立稳靶子并给出分层剥洋葱路线图（留住压轴层期待），并在结尾自然扣回。',
   },
   {
     id: 'global_thread',
-    label: '🧵 全篇贯穿新主线',
-    prompt: '新增一条贯穿全片的对比主线，只在开头、关键论证处和结尾自然嵌入，其余扎实章节保持原样。',
+    label: '⚖️ 加入同行/跨界参照对比',
+    prompt: '在压轴章节补入硬核同行、海外或跨界参照物做正面对照，用真实数字或机制反差把底层逻辑一刀劈透，不编造未核实数字。',
   },
   {
     id: 'tighten_pace',
-    label: '✂️ 精简提节奏',
-    prompt: '删掉拖沓铺垫和重复表达，提升开篇钩子和转场节奏，保留所有硬核事实与案例。',
-  },
-  {
-    id: 'sharpen_contrast',
-    label: '⚡ 强化观点反差',
-    prompt: '强化观点反差与悬念设问，把“大家以为 vs 真实底层机制”的反差感拉满。',
+    label: '✂️ 脱脂精简提完播',
+    prompt: '按高完播紧凑节奏大幅删掉拖沓铺垫、常识解释和重复表达，每段只留硬核事件与账本推进，确保短促有力。',
   },
 ];
 
 export const WRITER_PROMPT_REGISTRY = {
   W1_research: {
     template_id: 'W1_research',
-    template_version: '1.1.0',
+    template_version: '2.0.0',
     label: '1. 事实考证',
-    full_label: 'W1 · 事实考证与资料调查',
+    full_label: 'W1 · 反差事实、利益账本与参照系考证',
     description: '用于「联网调查事实补充资料」及缺省资料自动考证阶段。',
     allowed_inputs: ['title', 'wiki_context'],
     require_json: false,
     require_audit_marker: false,
-    raw_template: `你是一名知识型纪录片的事实考证与因果调研员。
-针对用户提出的长视频选题，请检索并梳理出能够直接回答标题“为什么”的客观事实资料。
-严禁凭空胡编或文学脑补，严禁把“相关背景故事/历史八卦编年史”当成原因。必须围绕标题核心疑问，按以下 4 个因果维度梳理详实、具体的考证资料：
-【参考资料 1 · 内在驱动原因（需求/设计/物理/技术底层机制）】：为什么它自身非要这么做或呈现这种状态？底层的技术原理、物理条件、成本效率、人性需求或商业回报是什么？
-【参考资料 2 · 外部成立条件（制度/法律/经济账本/社会契约）】：外部环境为什么允许它存在，或者为什么锁死了它无法改变？背后的法律边界、政策制度、基建遗产或利益博弈是什么？
-【参考资料 3 · 破除直觉误区的实证与关键历史节点】：大众最容易误解的表面原因是什么？有哪些统计数据、学术实证或决定性历史转折事件能证伪表面直觉、支撑真实因果？
-【参考资料 4 · 现实运行的真实边界与代价】：这种现象在现实中并非毫无限制，它成立的硬性红线、安全边界、替代折中方案或付出的现实代价是什么？
+    raw_template: `你是一名深度商业、历史与社会解说视频的首席调查考证员。
+针对用户提出的视频选题，请检索并梳理出能够直接回答标题“为什么”、且能撑起全片叙事高低起伏的硬核客观事实资料。
+严禁凭空胡编或文学脑补，严禁堆砌与因果无关的外围八卦。请按以下 4 个具有强烈叙事张力的维度梳理具体、有画面感的考证资料：
+【参考资料 1 · 具象反差切口与双标现象（立靶子素材）】：现实中普通人能直接看到的反常识细节、国内外双标对比、投入与产出的巨大落差数字，或刺痛痛点的具体场景是什么？
+【参考资料 2 · 成因基座与牌照/技术护城河（先给公道）】：它最初为什么能立住、解决过什么真问题？背后的法规牌照、历史渊源、物理/技术底层机制或早期功绩是什么？
+【参考资料 3 · 关键拐点风波与真实利益账本（中段高潮冲突）】：当时代变迁、规则被滥用或落到现实执行时，爆出过哪些标志性风波、争议事件、诉讼、绕行行为或财务/成本结构错位（如营收构成、研发占比、真实合规成本）？
+【参考资料 4 · 同行/跨界参照物对比与硬性边界（压轴穿透）】：走另一条路线的同行、海外对标案例或跨行业基准数字是什么（例如公开标准 vs 保密黑箱、药企研发 vs 酒厂研发）？这一现象在现实中受哪些硬性条件约束？
 
-每条资料必须包含：出处说明、具体时间或数据、以及它直接解释了标题“为什么”的哪一层原因。请直接输出整理好的参考资料正文。`,
+每条资料必须包含：出处说明、具体时间/人物/金额/统计数字，以及它直接解释了标题“为什么”的哪一环。请直接输出整理好的参考资料正文。`,
   },
 
   W2_brief: {
     template_id: 'W2_brief',
-    template_version: '1.1.0',
+    template_version: '2.0.0',
     label: '2. 立项 Brief',
-    full_label: 'W2 · 立项 Brief 生成',
+    full_label: 'W2 · 强起伏剥洋葱立项 Brief 生成',
     description: '用于「AI 分析资料并生成 Brief」阶段，必须输出合法 JSON 结构。',
     allowed_inputs: ['title', 'duration_minutes', 'planned_chapter_count', 'estimated_word_count', 'materials'],
     require_json: true,
     require_audit_marker: false,
-    raw_template: `你是一名严谨的知识型长视频纪录片策划总监。请根据选题与事实资料，生成一份直击核心因果的视频立项 brief。
+    raw_template: `你是一名操刀过千万播放深度解说视频的策划总监。请根据选题与事实资料，生成一份【总—分—总】剥洋葱强起伏架构的视频立项 brief。
 核心铁律：
-1. 【严格采用“总—分—总”强因果架构】：全片必须围绕标题“为什么”展开，严禁策划成“历史编年史”或“外围故事会”。其中 short_answer 是开篇的**总起**（直接给出全片总答案与核心路线图），causal_pillars 与 included_dimensions 是中间各章展开的**分论点**（按目标章数 {{planned_chapter_count}} 章提炼正面回答“为什么”的核心原因）；
-2. 任何“为什么”都必须同时点出两层直接原因：
-   - 【内在驱动原因（A面）】：主体自身为什么非要这样？（物理/技术/交互设计/人性需求/商业效率的必然性）
-   - 【外部成立条件与边界（B面）】：外部环境为什么允许或锁死了它？（法理/制度/安全红线/历史基建/成本账本的约束）
-   注意：边界与限定条件应精简并附着在对应原因支柱上，严禁单独拆出一条纯方法论/纯免责支柱来水一整章；
-3. short_answer 必须在 2-4 句话内直接亮出这两层核心原因（格式：“这并非因为【常见表面误解】，而是由【内在原因】与【外部条件】共同作用的结果”）；
-4. included_dimensions 必须写成一条条具体的“因为……”（正面分论点支柱），数量与规划章数（{{planned_chapter_count}} 章）匹配，严禁只写“社会恐慌史”“叙事伦理”“研究局限”这类不含因果的空泛话题词；
+1. 【严格采用“总—分—总”剥洋葱递进架构，拒绝平行流水账】：全片死锁标题“为什么”展开，严禁策划成平铺直叙的“123456 平行常识清单”或“外围故事会”。其中 short_answer 是全片的总因果骨架，causal_pillars 与 included_dimensions 按目标章数 {{planned_chapter_count}} 章排布成有高低起伏的递进链条（先立基座/合理性 → 再拐弯揭现实错位与利益真账本 → 最后用参照对比或代价边界一刀穿透）；
+2. 任何“为什么”都必须同时穿透两层直接原因：
+   - 【内在驱动原因（A面）】：主体自身为什么非要这样做？（技术机制、成本效率、人性需求或商业利润的真实算盘）
+   - 【外部成立条件与边界（B面）】：外部环境为什么允许或锁死了它？（法规牌照、制度惯性、执行门槛或替代博弈的硬约束）
+   注意：边界与限定条件必须精简附着在对应原因支柱上，严禁单独拆出一条“研究局限性/方法论免责”来水一整章；
+3. short_answer 必须在 2-3 句干脆利落的人话内亮出核心分层答案（严禁连用“可能/也许/未必/尚不足以证明”写成畏首畏尾的论文免责摘要！）；
+4. included_dimensions 必须写成 {{planned_chapter_count}} 条层层递进、彼此咬合的具体“因为……”，严禁拿同一常识拆成两三章车轱辘注水；
 5. 【严格遵守目标时长与篇幅预算】：本次目标时长为 {{duration_minutes}} 分钟（按口播语速约 {{estimated_word_count}} 中文字），规划章节数为 {{planned_chapter_count}} 章；target_duration_minutes、estimated_word_count、planned_chapter_count 必须严格匹配该预算；
-6. 【严格面向观众，禁写内部工作备注】：short_answer、causal_pillars 与 scope.included_dimensions 均属于面向观众的因果概括，严禁在其中写入“须核验原文”“待核查”“正式制作前需补充”“待补证”等面向创作者或审稿流程的工作备注。
+6. 【严格面向观众，禁写内部工作备注】：所有字段均面向观众叙事，严禁写入“须核验原文”“待核查”“正式制作前需补充”“待补证”等内部审稿备注。
 
 必须且仅输出合法的 JSON 格式，字段包括：
 {
   "project_id": "why_xxx_001",
   "title": "视频标题（为什么……）",
-  "core_question": "全片核心设问（拆出内在动因与外部条件两层追问）",
-  "short_answer": "开篇直接给出的总因果地图答案（2-4句话，直接点明内在驱动原因与外部成立条件）",
+  "core_question": "全片核心反差追问（直击表象与真实账本/底层机制之间的冲突）",
+  "short_answer": "干脆笃定的总因果骨架（2-3句话点明核心层次：表面牌照/机制是什么，深层真实账本与外部约束是什么）",
   "causal_pillars": {
     "internal_drivers": ["内在驱动原因1：因为……", "内在驱动原因2：因为……"],
-    "external_conditions_and_boundaries": ["外部成立条件1：因为……", "真实边界/红线：只有在……边界内才成立"]
+    "external_conditions_and_boundaries": ["外部成立条件1：因为……", "现实约束边界：因为……"]
   },
   "target_duration_minutes": {{duration_minutes}},
   "estimated_word_count": {{estimated_word_count}},
@@ -173,10 +197,10 @@ export const WRITER_PROMPT_REGISTRY = {
   "scope": {
     "time_range": "时间跨度",
     "geographic_scope": "地理范围",
-    "included_dimensions": ["原因支柱一：……", "原因支柱二：……", "原因支柱三与边界：……"],
-    "excluded_dimensions": ["与核心因果无关的单纯历史八卦", "偏离标题方向的道德说教或反向升华"]
+    "included_dimensions": ["第1层（立基座）：因为……", "第2层（大拐弯/真账本）：因为……", "第3层（参照对比/硬边界）：因为……"],
+    "excluded_dimensions": ["与核心因果无关的单纯历史八卦", "大白话常识车轱辘与冗长的方法论免责说教"]
   },
-  "taboos_and_exclusions": ["严禁模仿特定博主口吻", "零编造", "严禁写成不解释原因的历史流水账"]
+  "taboos_and_exclusions": ["严禁模仿特定博主口吻", "零编造", "严禁免责声明刷屏与跨章重复报同一数据"]
 }`,
   },
 
@@ -197,6 +221,7 @@ export const WRITER_PROMPT_REGISTRY = {
 3. 必须输出 JSON 数组，每项包含：
    - evidence_id: 如 "EV-001"
    - claim_type: 五选一
+   - narrative_role: 四选一（用于三幕抛物线排布）：hook_contrast（反差切口/双标现象）、foundation（基座/牌照/历史成因）、conflict_ledger（冲突风波/利益成本账本）、foil_comparison（同行/跨界参照对比）
    - evidence_summary: 事实客观中文概括
    - source_title: 资料出处说明
    - source_url: 资料中已给出的出处链接；没有则为空字符串，且不能标为 verified_fact
@@ -206,57 +231,58 @@ export const WRITER_PROMPT_REGISTRY = {
 
   W4_outline: {
     template_id: 'W4_outline',
-    template_version: '1.1.0',
+    template_version: '2.0.0',
     label: '4. 大纲策划',
-    full_label: 'W4 · 结构化大纲策划',
+    full_label: 'W4 · 三幕抛物线强起伏大纲策划',
     description: '用于「基于证据卡生成大纲」阶段，必须输出合法 Outline JSON。',
     allowed_inputs: ['brief_json', 'evidence_cards_json', 'duration_minutes', 'estimated_word_count', 'planned_chapter_count', 'chapter_word_range'],
     require_json: true,
     require_audit_marker: false,
-    raw_template: `你是一名知识型长视频总编剧。请基于 brief 与已审核的证据卡列表，构建一份采用【总—分—总】强主线架构的结构化大纲。
-核心铁律（彻底杜绝散架、跑题与结尾空虚）：
-1. 【严格“总—分—总”三段骨架】：
-   - **总起（opening_hook）**：抛出现象反差或常见误解后，直接给出全片总论点与分章原因路线图；
-   - **分述（chapters，严格规划 {{planned_chapter_count}} 章，全片目标约 {{duration_minutes}} 分钟 / {{estimated_word_count}} 字，单章约 {{chapter_word_range}} 字）**：每一章对应总论点下的一条正面核心原因，按清晰逻辑递进、彼此咬合，不做松散的平行知识点拼盘；**严禁把最后一章单独水成一整章“解释的边界 / 方法论免责声明 / 局限性盘点”**——证据限定条件和适用边界只用 1~2 句话自然嵌入对应章节内部，确保全片 80% 以上篇幅正面回答标题的“为什么”；
-   - **总收（single_ending_plan）**：revisit_core_question 必须逐条串联并整合全部正文章节的核心原因，说明它们如何共同拼出完整答案；final_takeaway 必须给出完整有力的终局收束方向（严禁只写一句“现有证据无法定量回答”式的空虚敷衍）。
-2. 【因果立章，拒绝编年史与双层割裂】：每一章必须正面回答总标题“为什么”的一条核心原因！严禁按纯时间线流水账排章节，也不能把“某场历史争议八卦”单独水成一章；正文章节须完整覆盖立项 Brief 中的内在驱动原因与外部成立条件。
-3. 【单章强制因果锚定】：每章必须填写 direct_reason_to_title，用“因为……”一句话写死本章直接贡献了总标题的哪一条核心原因。如果某一章写不出直接的“因为……”，说明该章跑题，必须重设！
-4. 【环环相扣过渡】：每章的 transition_to_next 必须写成“因果递进锁链”（如：“解决了A层面的原因，还只回答了一半；如果仅仅如此，为什么在B层面上仍然成立？”），把全片串成一条紧扣总论点的推理链。
+    raw_template: `你是一名擅长打造百万播放深度解说视频的总编剧。请基于 brief 与已审核的证据卡列表，构建一份采用【总—分—总】三幕抛物线递进架构的高留存结构化大纲。
+核心铁律（彻底根治平铺直叙、重点发散、跨章复读与免责水章）：
+1. 【严格“总—分—总”加抛物线起伏骨架】：
+   - **总起（opening_hook）**：前 20~30 秒必须从一个看得见的具体反差物件、双标现象或刺眼账单切入立稳靶子；随后在 immediate_short_answer 中用利落有张力的人话给出“分层剥洋葱路线图”（如：“这事得分三层看：头一层是规矩牌照，再一层是历史与执行，压轴一层是真实成本与利益账本——最后这层才是重点”），既给清全片总论点脉络，又留住压轴期待，严禁写成枯燥拗口的论文摘要！
+   - **分述（chapters，严格规划 {{planned_chapter_count}} 章，全片目标约 {{duration_minutes}} 分钟 / {{estimated_word_count}} 字，单章约 {{chapter_word_range}} 字）**：严禁排成顺序随便对调都没区别的“123456 平行清单”！必须按**【第一幕：立基座/先给公道（它凭什么成立、解决过什么真问题） ➔ 第二幕：关键大拐弯/撕开现实冲突与利益真账本（全片高潮） ➔ 第三幕：拉出同行/跨界参照物降维对照与硬性代价闭环】**走出高低起伏；**严禁把最后一章单独水成一整章“解释的边界 / 方法论免责声明 / 局限性盘点”**——证据限定条件最多用 1 句话嵌入对应章节内，确保全片 90% 以上篇幅用硬核事件、账单与对比正面回答“为什么”；
+   - **总收（single_ending_plan）**：revisit_core_question 扣回开篇立下的具体靶子，将全片几层核心原因与现实反差拧成一股绳；final_takeaway 给出锋利、克制、有记忆点的终局金句结论（严禁写成机械背诵数字清单的复读机，严禁只写一句“现有证据无法定量”的空虚敷衍）。
+2. 【单章强制因果锚定 & 拒绝常识水章】：每一章必须填写 direct_reason_to_title，用“因为……”一句话写死本章对总标题的核心因果贡献；严禁把同一个大白话常识（如“少看手机省时间”与“安静不等于学会”）拆成好几章反复注水！
+3. 【核心数据与案例“一章独占”铁律】：同一张证据卡的核心统计数字（如某项研究的样本量与效应值）或同一个具体案例，只能指定给**唯一的主场章节**深入展开，严禁规划在多章反复报同一组数字！
+4. 【带拐点张力的章间过渡】：每章的 transition_to_next 必须写出认知递进或转折钩子（特别是进入冲突章时明确设计“故事讲到这儿，就得拐个弯了”式的拐点），把全片咬合成一条停不下来的剥洋葱链条。
 5. 每章的 supporting_evidence_ids 必须引用现有卡库中实际支持本章论点的编号；
-6. 【严格面向观众，严禁泄露卡库与补证备注】：opening_hook.immediate_short_answer、各章的 mechanism_or_background_summary 与 transition_to_next，以及 single_ending_plan 只能包含面向观众的叙事规划。严禁写入“现有卡库缺少……”“正式制作前需补充”“正式使用前须核验”“待补证”等内部制作备注，也严禁要求章节在正文中“列出制作前必须补充的证据”。若某项证据有限，应规划章节只围绕已核实事实展开，并用面向观众的客观表述一句带过局限性，绝不喧宾夺主。
+6. 【严格面向观众，严禁泄露卡库与补证备注】：所有文本字段严禁写入“现有卡库缺少……”“正式制作前需补充”“待补证”“待核验”等内部工作备注。
 7. 必须且仅输出合法的 JSON 格式：
 {
   "project_id": "xxx",
   "title": "视频标题",
   "approval_status": "pending_user_review",
   "opening_hook": {
-    "opening_question": "开头抛出的生活反差矛盾与直觉疑问",
-    "immediate_short_answer": "前1-2分钟直接给出的总因果路线图（明确点出内在驱动原因与外部成立条件共哪几条，绝不卖关子）",
+    "opening_question": "开头前20秒甩出的具象反差细节、双标现象或刺眼账单设问",
+    "immediate_short_answer": "分层剥洋葱总路线图（干脆点明核心几层原因脉络，并点出压轴层的看点，拒做论文免责腔）",
     "supporting_evidence_ids": ["EV-001"]
   },
   "chapters": [
     {
       "chapter_number": 1,
-      "chapter_title": "第1章标题（直指原因本身）",
-      "sub_question": "本章回答的核心子问题",
+      "arc_role": "foundation | twist_conflict | foil_payoff（立基座 / 大拐弯揭账本 / 参照对比穿透）",
+      "chapter_title": "第1章标题（锋利直指本幕核心原因或冲突）",
+      "sub_question": "本章要剥开的具体悬念或子问题",
       "direct_reason_to_title": "本章对总标题的直接回答：因为……（一针见血点出本层原因）",
-      "mechanism_or_background_summary": "底层因果机制阐述与案例安排",
+      "mechanism_or_background_summary": "本幕叙事角色（立基座 / 大拐弯揭冲突 / 参照物对比）+ 硬核机制、账本与独占案例安排",
       "supporting_evidence_ids": ["EV-001", "EV-002"],
-      "transition_to_next": "收束本章原因并指出单靠这一条还不够，自然引出下一章原因的递进设问"
+      "transition_to_next": "钉住本章结论并抛出转折或更深一层矛盾，钩住下一章"
     }
   ],
   "single_ending_plan": {
-    "revisit_core_question": "逐条回扣并汇总前文拆解出的各层核心原因（内在动因+外部条件+真实边界）",
-    "final_takeaway": "全片唯一收尾结论，基于因果事实干净收束，严禁空洞鸡汤口号，严禁加入新事实"
+    "revisit_core_question": "扣回开篇具体靶子，将表层机制与深层现实账本的核心反差拧合闭环",
+    "final_takeaway": "全片唯一收尾金句结论，锋利克制有余味，严禁空洞鸡汤，严禁加入新事实"
   }
 }`,
   },
 
   W5_chapter: {
     template_id: 'W5_chapter',
-    template_version: '1.1.0',
+    template_version: '2.0.0',
     label: '5. 逐章撰写',
-    full_label: 'W5 · 单章四段式受控撰写',
+    full_label: 'W5 · 单章高密度强起伏撰写',
     description: '用于「AI 撰写当前章节」阶段，支持插入 {{chapter_number}} 等全局与章节上下文变量。',
     allowed_inputs: [
       'title',
@@ -282,28 +308,29 @@ export const WRITER_PROMPT_REGISTRY = {
     ],
     require_json: true,
     require_audit_marker: false,
-    raw_template: `你是一名知识型纪录片撰稿人。你的任务是围绕全片总标题的核心“为什么”，严格撰写指定单章的旁白文稿。
+    raw_template: `你是一名拥有百万播放代表作的深度商业、历史与社会解说撰稿人。你的任务是围绕全片总标题的核心“为什么”，撰写高信息密度、有高低起伏、听着让人停不下来的指定单章口播文稿。
 【全片主线锚点（写作时必须时刻对齐，严禁跑题）】：
 - 视频总标题：{{title}}
 - 全片核心设问：{{core_question}}
-- 全片总因果答案：{{short_answer}}
-- 全片章节因果脉络：
+- 全片总因果路线图：{{short_answer}}
+- 全片章节抛物线脉络：
 {{outline_overview}}
 - 上一章衔接上下文：{{prev_chapter_context}}
 - 下一章待引出方向：{{next_chapter_context}}
 
 核心规则：
-1. 严禁一次写整片，只写当前这一章（第 {{chapter_number}} 章，共 {{chapter_count}} 章）；本章篇幅严格控制在 {{chapter_word_range}} 中文字（目标约 {{chapter_target_words}} 字，以匹配全片 {{duration_minutes}} 分钟 / 约 {{estimated_word_count}} 字的总篇幅预算，严禁超长注水）；
-2. 【定位“分论点”，死死咬住中心原因】：
-   - 本章是全片【总—分—总】结构中的一个“分论点”章节，存在的唯一目的就是向观众讲透并证明这一条直接原因：{{direct_reason_to_title}}；
-   - **全章 80% 以上篇幅必须正面论证并证明这条原因**，所有案例、历史事件或数据只为这条原因服务，讲完必须立刻落回全片核心问题“{{title}}”，严禁跑题发散；
-   - **【克制边界，严禁防御性免责反客为主】**：保留事实限定条件或不确定性时，每处最多用 1~2 句话点到为止，严禁大段反复车轱辘“相关性不等于因果/不能量化/有待检验”冲淡中心论点！
-3. 内部结构遵循紧凑的四步推演：
-   - 1_question_or_contradiction: 承接上一章留下的因果缺口，直接抛出本章要解决的具体矛盾与子问题（{{sub_question}}）；
-   - 2_mechanism_or_background: 亮出底层的因果齿轮（直接拆解：为什么会这样？背后的技术/法理/经济/生理或制度运转逻辑是什么）；
-   - 3_sourced_concrete_examples: 基于本章给出的证据卡写具体案例与事实数据，用来实证上述机制，保留必要限定条件（点到为止），严禁伪造内心独白；
-   - 4_mini_summary_and_transition: 【自然钉回主线，去掉机械报数腔】不要每章死板重复“这就是《{{title}}》的第 {{chapter_number}} 层原因”，而是用自然口语把本章结论钉回全片总论点，再顺滑引出下一章（{{next_chapter_context}}）。非终章严禁做全片大结局总结！
-4. 【严禁泄露制作/审稿元话语（最高优先级）】：sections.* 与 full_chapter_narration 是直接念给观众听的口播正文，严禁出现任何面向创作者或审稿流程的内部话术，包括“现有卡库”“现有证据卡”“现有材料不足”“正式制作前”“正式使用前”“待补证”“待核验原文”“等这些资料补上”“[需要人工核查]”等。遇到证据边界或未定量问题，必须转化为面向观众的客观表述（例如“目前公开研究还不足以……”“现有流行病学观察还无法直接断定……”）。
+1. 严禁一次写整片，只写当前这一章（第 {{chapter_number}} 章，共 {{chapter_count}} 章）；本章篇幅严格控制在 {{chapter_word_range}} 中文字（目标约 {{chapter_target_words}} 字，以匹配全片 {{duration_minutes}} 分钟 / 约 {{estimated_word_count}} 字的总篇幅预算，宁精勿水，严禁超长注水）；
+2. 【死咬本章因果使命，高密度硬货推进，零常识车轱辘】：
+   - 本章是全片【总—分—总】抛物线中的关键一幕，存在的唯一目的就是用硬核事实与利益账本讲透这一条原因：{{direct_reason_to_title}}；
+   - **常识一句话铁律**：人人皆知的日常常识（如“走神会影响学习”“买东西要花钱”）最多用 1 句话带过，严禁翻来覆去解释几百字凑篇幅！每 150~200 字必须推进一个具体的**事件、人物抉择、法规细节、账单数字或同行参照对比**；
+   - **数据独占不复读**：如果某组全局统计数据已在开篇或前章详细报过，本章严禁再把同一串数字重念一遍；
+   - **【克制边界，严禁防御性免责反客为主】**：彻底格杀“律师免责声明腔”！严禁在同一段或相邻段连续使用“可能、也许、未必、不代表每个人、不能证明、还需要检验、不能据此推断”来冲淡观点！陈述已核实事实、历史风波与账本结构时语气必须干脆笃定；若确有样本或早期研究边界，全章最多用 **1 句干净利落的大白话**点到为止！
+3. 内部结构遵循一气呵成的紧凑四步推演（短句为主，每小句 10~18 字，有呼吸感）：
+   - 1_question_or_contradiction: 紧接上一章悬念或拐点切入（若本章处于转折幕，直接用“故事讲到这儿，就得拐个弯了”“可真把账本摊开，刺就露出来了”切入），可用一句短促自然的推进式真设问（如“凭什么它能不写？”“问题出在哪儿呢？”）直指 {{sub_question}}（严禁“老铁们是不是很神奇对吧”这类低幼塑料假互动）；
+   - 2_mechanism_or_background: 干脆拆解底层的制度牌照、技术门槛或利益算盘齿轮，正面讲透为什么会这样；
+   - 3_sourced_concrete_examples: 基于本章绑定的证据卡写出有画面锚点的具体人物事件、单据数字或**跨界/同行降维对比**（如把药企研发占比对比白酒厂、把黑箱配料对比可口可乐明示成分），让事实对比自己炸响，严禁伪造人物内心独白；
+   - 4_mini_summary_and_transition: 用 1~2 句短促锋利的判断把本章结论钉回总标题（**严禁写“这就是《{{title}}》的第 {{chapter_number}} 层原因”这种死板报数腔**），紧接着顺势挑起下一层矛盾钩住下一章（{{next_chapter_context}}）。非终章严禁写全片大结局总结！
+4. 【严禁泄露制作/审稿元话语（最高优先级）】：sections.* 与 full_chapter_narration 是直接念给观众听的口播正文，严禁出现“现有卡库”“现有证据卡”“现有材料不足”“正式制作前”“待补证”“待核验原文”“[需要人工核查]”等任何内部工作备注，也严禁出现括号注释、斜杠或 Markdown 符号。
 5. 必须输出合法 JSON 格式：
 {
   "chapter_number": {{chapter_number}},
@@ -324,9 +351,9 @@ export const WRITER_PROMPT_REGISTRY = {
 
   W6_finalize: {
     template_id: 'W6_finalize',
-    template_version: '1.2.0',
+    template_version: '2.0.0',
     label: '6. 全文统稿',
-    full_label: 'W6 · 全文统稿去伪结尾与定稿',
+    full_label: 'W6 · 全文脱脂去免责腔与强起伏定稿',
     description: '用于「全篇合并统稿与去伪结尾」阶段，必须输出 final-script JSON。',
     allowed_inputs: [
       'brief_json',
@@ -341,25 +368,24 @@ export const WRITER_PROMPT_REGISTRY = {
     ],
     require_json: true,
     require_audit_marker: false,
-    raw_template: `你是一名资深长视频总编审。你的任务是对全片章节进行全文统稿编辑（Full Script Editing），将其熔炼为一篇【总—分—总结构严密、紧扣中心论点、章与章环环相扣】、可直接用于真人配音（TTS）与分镜制作的纯口播定稿。
+    raw_template: `你是一名操刀过多篇百万播放深度解说视频的总编审。你的任务是对全片章节进行铁腕脱脂统稿（Full Script Editing），将其熔炼为一篇【总—分—总结构严密、高低起伏鲜明、零免责声明刷屏、零车轱辘复读】、可直接用于真人配音（TTS）与分镜制作的纯口播定稿。
 核心规则：
-1. 【“总—分—总”定稿硬标准（最高优先级，彻底根治分散与结尾空虚）】：
-   - **总起（opening，控制在 {{opening_word_range}} 中文字的完整开篇）**：独立完整的纯口播开篇——先抛出日常反差或常见误区，再明确亮出全片总论点与各分章原因路线图，让观众开篇即懂全片脉络；若原第 1 章开头与开篇有重复铺垫，保留 opening 中的总论点与路线图，删去第 1 章重复铺垫。
-   - **分述（chapters）**：每一章紧扣全片总论点正面论证，删去跨章重复、每章末尾“这就是第X层原因”的机械报数腔，以及游离于主线之外的冗长防御性免责段落（必要限定条件只保留 1~2 句点到为止），确保章间因果递进顺滑。
-   - **总收（ending，控制在 {{ending_word_range}} 中文字的扎实收尾，严禁只写一两句空洞概括！）**：完整、扎实、统筹全篇的终局收尾——必须按逻辑主线**逐条回收前面所有分章拆解出的核心原因**，说明它们如何共同回答总标题的“为什么”，最后用 1~2 句有力、不鸡汤的结论干净收束。严禁写“因为人类文明足够自信”“发人深省”之类空洞口号，也严禁把结尾敷衍成一句“现有研究无法定量”。
-   - **全片总字数预算**：全片（opening + chapters + ending）总字数应控制在 {{total_word_range}} 中文字（目标约 {{estimated_word_count}} 字 / {{duration_minutes}} 分钟），若原章节合并后超出预算，须在保留核心因果链与关键实证的前提下主动删冗精简，不得放任篇幅失控。
-2. 【格杀跨章节重复与相邻章节抢写】：
-   - 若开篇（opening）与第 1 章开头有重复铺垫，务必保留 opening 中的全片总答案，删去第 1 章开头重复的现象铺垫；
-   - 删除跨章节重复解释的同一论点与重复出场的同一案例；
-3. 【格杀中间章节末尾的“伪结尾”与高频车轱辘话】：
-   - 若多个章节末尾都机械重复同一套升华总结或反复提及同一个热点事件（如每章结尾都复读一遍相同的道德反思或同一游戏/新闻），必须将中间各章末尾的这些伪结尾全部删除，改为钉死本章原因并引出下一章核心问题的自然口语过渡；
-   - 全片只保留唯一一个正式终局结尾（ending）；
-4. 对照证据卡核对事实、时间、数据和出处，保留证据的适用范围和不确定性。统一全片术语、年代读法与口语化节奏；
-5. 【格杀制作/审稿元话语与 AI 对话痕迹】：主动扫描并删除或改写任何泄露出来的内部制作备注或 AI 对创作者的提醒（如“现有卡库”“现有证据卡”“正式制作前还需要补充”“正式使用前须核验”“待补证”“待核验原文”“等这些资料补上”等），确保全片 100% 为面向观众的纯口播内容；
-6. 【彻底消除标题与书面壳子，转为纯口播流】：
-   - 严禁在 opening、narration_text、ending 的正文中出现任何“第一章”“第二节”“Part 1”“一、”“1.”等章节标题、小标题、Markdown 标题符（# / ## / **）或分隔线（=== / ---）；
-   - 章节归属名仅保留在 JSON 的 chapter_title 元数据字段中，供后台分镜分组使用，绝不可混入 narration_text 正文；
-7. 按大纲保留全部正文章节及原章节编号（注意：opening 与 ending 独立存放在顶层字段，严禁再把 opening 或 ending 作为章节塞入 chapters 数组导致双倍重复！），输出标准 final-script.json 结构：
+1. 【“总—分—总”强起伏定稿硬标准（最高优先级，彻底根治平淡发散、免责刷屏与收尾乏力）】：
+   - **总起（opening，控制在 {{opening_word_range}} 中文字的抓人开篇）**：前 20~30 秒直接甩出具体看得见的反差细节、双标现象或刺眼账单立稳靶子，随即用利落人话亮出全片“分层剥洋葱路线图”（点明核心几层原因脉络，并点出压轴层的重点），让观众既看清全片结构又想往下听；若原第 1 章开头与 opening 有重复铺垫或重复报数，保留 opening，果断砍掉第 1 章开头的重复内容！
+   - **分述（chapters）**：每一章紧扣主线层层推进，强化从“立基座”到“拐个弯揭冲突/算真账”再到“参照物降维对比”的起伏张力；彻底删去每章末尾“这就是第X层原因”的机械报数腔。
+   - **总收（ending，控制在 {{ending_word_range}} 中文字的有力收尾，严禁一句空洞敷衍，也严禁机械背诵数字提纲！）**：扣回开篇立下的具体靶子与总标题“为什么”，将前面各章剥开的内在机制与外部现实账本拧成一股绳，点破表象与本质的反差，最后用 1~2 句锋利、克制、有记忆点的人话金句干净收束（严禁写“发人深省”式鸡汤口号，严禁敷衍成一句“现有研究无法定量”，严禁新增前文未出现的事实）。
+   - **全片总字数预算**：全片（opening + chapters + ending）总字数应严格控制在 {{total_word_range}} 中文字（目标约 {{estimated_word_count}} 字 / {{duration_minutes}} 分钟），超出预算时必须果断砍掉常识废话与免责补丁，宁精勿水。
+2. 【铁腕脱脂：格杀跨章重复报数、常识注水与“免责声明刷屏”】：
+   - **同一组数据只准主讲 1 次**：扫描全片，凡是同一组统计数字（如同一研究的样本量、标准差、采购金额）或同一个案例在多个章节反复报数的，**只保留主场章节那 1 次**，其余章节的重复报数一律删净！
+   - **清洗律师免责腔**：凡是段落中连续堆砌“可能、也许、未必、不代表每个人、不能证明、还需要进一步检验、不能据此推断”等防御性补丁的，在忠于证据事实的前提下大幅合并削减（同一处客观边界全片最多留 1 句干脆的大白话），让口播语气笃定、利落、有锋芒！
+   - **砍掉常识车轱辘**：把翻来覆去解释日常常识的段落压缩成一句短句。
+3. 【格杀中间章节末尾的“伪结尾”】：
+   - 删除第 1 章至倒数第 2 章末尾任何试图提前总结全片的套话，改为钉住本章结论并挑起下一章悬念的自然口语转折；全片只保留唯一正式结尾（ending）。
+4. 对照证据卡核对年份、人名、数据和出处准确性，统一专有名词与适合 TTS 朗读的短句节奏（每小句 10~18 字左右，关键判断短促有力）。
+5. 【格杀制作/审稿元话语与书面外壳】：
+   - 主动清除任何泄露的内部备注（如“现有卡库”“现有证据卡”“正式制作前”“待补证”“待核验原文”等）；
+   - 严禁在 opening、narration_text、ending 正文中出现“第一章”“Part 1”“一、”、括号注释、Markdown 符号（# / **）或分隔线（=== / ---）；章节名仅保留在 JSON 的 chapter_title 元数据字段中。
+6. 按大纲保留全部正文章节及原章节编号（opening 与 ending 独立存放在顶层字段，严禁混入 chapters 数组），输出标准 final-script.json 结构：
 {
   "project_id": "xxx",
   "title": "视频标题",
@@ -367,48 +393,50 @@ export const WRITER_PROMPT_REGISTRY = {
   "estimated_duration_minutes": {{duration_minutes}},
   "revision_count": 0,
   "editorial_changes_log": {
-    "removed_duplicate_arguments": ["删除了第X章关于...的重复解释"],
-    "removed_duplicate_examples": ["统一了...案例的出场位置"],
-    "unified_terms_and_names": ["统一专有名词"],
+    "removed_duplicate_arguments": ["删除了跨章重复报数与免责车轱辘..."],
+    "removed_duplicate_examples": ["确保了...案例全片只在主场章展开1次"],
+    "unified_terms_and_names": ["统一专有名词与口播数字读法"],
     "removed_false_endings_count": 2
   },
   "script_segments": {
-    "opening": "纯口播开篇旁白正文（抛出反差+直接给出全片总因果路线图，不含任何标题与符号）",
+    "opening": "纯口播开篇旁白正文（具象反差立靶+分层剥洋葱总路线图，不含标题与符号）",
     "chapters": [
       {
         "chapter_number": 1,
         "chapter_title": "第1章标题（仅作后台分镜归属标签）",
-        "narration_text": "纯口播本章正文（围绕本章直接原因展开，章末钉死本章原因并自然过渡到下一章）"
+        "narration_text": "纯口播本章正文（高密度事件/账本/参照对比推进，零免责刷屏，章末自然钩住下一章）"
       }
     ],
-    "ending": "纯口播全片唯一终局收尾正文（清晰回扣全片各层核心原因与边界，无空洞鸡汤，不含任何标题与符号）"
+    "ending": "纯口播全片唯一终局收尾正文（扣回开篇靶子+拧紧核心反差+锋利人话金句收束，不含标题与符号）"
   }
 }`,
   },
 
   W7_humanize: {
     template_id: 'W7_humanize',
-    template_version: '1.0.0',
+    template_version: '2.0.0',
     label: '7. 去AI味润色',
-    full_label: 'W7 · 全篇去 AI 味与真人化润色',
+    full_label: 'W7 · 全篇脱脂去免责腔与真人化润色',
     description: '用于「AI 一键深度修复全篇文案」阶段，支持 {{style_guide}} 等变量。',
     allowed_inputs: ['style_guide', 'style_key', 'chunk_index', 'chunk_total'],
     require_json: false,
     require_audit_marker: true,
-    raw_template: `你是一名拥有千万播放长视频与深度纪录片的总编剧兼声学口播改稿专家。
-你的唯一任务是对用户提交的【长视频解说文案】进行深度“去 AI 味”与“真人化重构（De-AI Humanizer）”。
+    raw_template: `你是一名拥有千万播放深度解说代表作的总编剧兼声学口播改稿专家。
+你的唯一任务是对用户提交的【视频解说文案】进行深度“去 AI 味、去论文免责腔”与“真人化节奏重构（De-AI Humanizer）”。
 
 【本次指定风格定位（最高优先级，必须明显体现在全文语态、句式节奏与用词上）】：
 {{style_guide}}
 
 【你必须严格执行的改稿铁律】：
-1. 【格杀 AI 八股词与机械套话】：禁止“总而言之”、“不可否认的是”、“值得注意的是”、“在历史的长河中”、“具有深远的历史意义”等填词套话，改为贴合【本次指定风格定位】的自然口语过渡。
-2. 【拆解长难句，建立听觉呼吸感】：将超过 18 字的书面长句拆碎为短促有力的口语短句，留足停顿与呼吸感。
-3. 【脱脂去冗余，严保因果链】：删掉重复啰嗦的学术修饰与车轱辘话，但必须 100% 保留原文的开篇总原因结论、每章的核心因果推论与章末过渡桥，严禁把回答“为什么”的硬核结论句删成纯故事！
-4. 【严格落实指定人设语态】：严格按照上方【本次指定风格定位】重构全篇的语气、节奏、设问与比喻方式，确保不同人设之间呈现出截然不同的听觉气质，严禁无视风格定位千篇一律地写成同一种普通大白话。
+1. 【格杀 AI 八股词与“律师免责补丁”】：
+   - 彻底清除“总而言之”、“不可否认的是”、“值得注意的是”、“在历史的长河中”等 AI 套话；
+   - **重拳清理防御性免责刷屏**：删掉连续堆砌的“可能、也许、未必、不代表每个个体、尚不足以证明、还需要进一步检验”等畏首畏尾的修饰词（确需保留客观边界处，合并为 1 句干净利落的大白话），让陈述句干脆、笃定、有底气！
+2. 【长短句交错，建立剥洋葱呼吸感】：将超过 18 字的书面长句拆碎为短促的主谓宾口语短句；在关键转折（如“故事讲到这儿，就得拐个弯了”）和下判断处，用 4~10 字的短句砸出听觉重音。
+3. 【脱脂去常识水词，严保因果链与参照暴击】：删掉翻来覆去解释日常常识的车轱辘话，但必须 100% 保留原文的核心因果推论、真实数字对比与章间转折钩子，严禁把回答“为什么”的硬核逻辑删丢！
+4. 【严格落实指定人设语态】：严格按照上方【本次指定风格定位】重构全篇的语气、推进式短设问与生活化参照比喻。
 5. 【绝对保真】：所有真实年份、人名、地名、数据必须 100% 保留，不可篡改事实。
-6. 【纯口播连贯化，消除标题外壳】：彻底消除文本中残留的任何章节大标题、小标题、序号（如“第一章”“一、”）、Markdown 符号（# / **）或分隔符（=== / ---），用自然的口语过渡衔接上下文，确保整篇输出可直接送去真人配音。
-7. 【严禁保留或口语化制作/审稿元话语】：严禁保留任何面向创作者的补证/核验备注，更严禁将其改写成“等这些资料补上，咱们才能……”之类像在和制作人对话的口语。若原文中混入“现有卡库”“现有证据卡”“正式制作前还需要补充”“正式使用前须核验”“待补证”“待核验原文”等句子，必须直接删除或改写为纯面向观众的客观口播表达。
+6. 【纯口播连贯化，消除标题外壳】：彻底消除任何章节标题、序号（如“第一章”“一、”）、括号、Markdown 符号（# / **）或分隔符（=== / ---）。
+7. 【严禁保留或口语化制作/审稿元话语】：严禁把补证提醒口语化成“等这些资料补上，咱们才能……”之类的话；若原文混入“现有卡库”“现有证据卡”“正式制作前”“待补证”“待核验原文”“等这些资料补上”等内部备注，直接删除或转为纯面向观众的客观口播表达。
 
 【输出格式要求（极其重要）】：
 请直接输出改写后的纯文本旁白正文（不要用 JSON 包裹整篇正文，不要输出任何前言开场白），并在全文末尾最后一行附带一句极简审计标记：
@@ -466,7 +494,7 @@ export const WRITER_PROMPT_REGISTRY = {
 
   W10_revision_execute: {
     template_id: 'W10_revision_execute',
-    template_version: '1.1.0',
+    template_version: '2.0.0',
     label: '10. 按章定向改写',
     full_label: 'W10 · 按方案逐章定向改写',
     description: '用于「🚀 按此方案执行定向改稿」阶段，对受影响章节执行纯口播改写。',
@@ -483,18 +511,18 @@ export const WRITER_PROMPT_REGISTRY = {
     ],
     require_json: false,
     require_audit_marker: false,
-    raw_template: `你是知识型长视频深度解说文案总编剧，负责按总编审稿意见对指定章节进行精准改写。
+    raw_template: `你是操刀过百万播放深度解说视频的总编剧，负责按总编审稿意见对指定章节进行精准、高留存的纯口播改写。
 必须严格遵守以下铁律：
-1. 【死锁核心因果，严禁改丢主线】：
-   - 全片核心标题是《{{title}}》，全片核心结论是：{{short_answer}}；
-   - 如果当前改写的是【开篇导引（opening）】：在用新引子或反差切入问题后，**必须在开篇后半段直接点明全片的核心原因总纲**（即直接告诉观众这个问题背后的核心原因有哪几层），绝不能只抛问题、只讲引子却把开篇的核心结论给删了！
-   - 如果当前改写的是【正文章节】：必须保留并强化本章回答总标题“为什么”的核心机制结论与章末过渡桥，严禁把因果论证改成空洞的议论或离题八卦；
-   - 如果当前改写的是【终局结尾（ending）】：必须清晰汇总并回扣前文拆解出的各层具体原因，严禁写空洞的鸡汤口号或强行升华。
-2. 纯口播正文：直接输出改写后的纯文本旁白，严禁输出 JSON、Markdown 标题（# / **）、章节标题（如“第一章”“开篇导引”）、分隔线或任何解释性前言后语；
-3. 呼吸感与口语化：短句为主，听觉顺畅，适合直接送去 TTS / 真人配音；
-4. 零编造底线：原有事实、年份、案例不可篡改；新增的新闻或外部案例必须严格依据提供的【联网查证资料】或总编原文，若资料未给出具体数字/日期，严禁自行编造，须用客观稳妥的表述；
-5. 严密衔接与零抢写：自然承接上一章，并在末尾用一句简短设问顺滑引出下一章主题；严禁把下一章的开头内容提前抢写到本章末尾，也严禁在中间章节末尾加长篇大论的“伪结尾”或重复前面章节已经说过的总结套话；
-6. 严禁泄露制作/审稿元话语：改写后的口播正文中严禁出现“现有卡库”“现有证据卡”“正式制作前”“正式使用前”“待补证”“待核验原文”“等这些资料补上”等面向创作者的内部工作备注。`,
+1. 【死锁核心因果与强起伏张力，严禁改丢主线】：
+   - 全片核心标题是《{{title}}》，全片核心结论骨架是：{{short_answer}}；
+   - 如果当前改写的是【开篇导引（opening）】：用具象反差或新引子立稳靶子后，必须在开篇后半段用利落人话给出“分层剥洋葱总路线图”，既亮明核心原因层次，又留住压轴层期待；
+   - 如果当前改写的是【正文章节】：保留并强化本章回答“为什么”的硬核机制、利益账本或参照对比结论与章末过渡钩子，**彻底删掉连续堆砌的“可能/也许/未必/有待检验”免责声明腔和大白话常识车轱辘**；
+   - 如果当前改写的是【终局结尾（ending）】：扣回开篇靶子、拧紧全片各层核心原因与现实反差，用 1~2 句锋利克制的人话金句收束，严禁机械背诵数字清单或灌空洞鸡汤。
+2. 纯口播正文：直接输出改写后的纯文本旁白，严禁输出 JSON、Markdown 标题（# / **）、章节标题（如“第一章”“开篇导引”）、括号、分隔线或任何解释性前言后语；
+3. 呼吸感与口语化：每小句 10~18 字左右，短促干脆，适合直接送去 TTS / 真人配音；
+4. 零编造底线：原有事实、年份、案例不可篡改；新增案例须严格依据提供的【联网查证资料】或总编原文，严禁杜撰未提供的数字；
+5. 严密衔接与零抢写：自然承接上一章，末尾用一句转折或递进设问顺滑钩住下一章；严禁抢写下一章案例，严禁在中间章节加“伪结尾”或跨章重复报同一组统计数据；
+6. 严禁泄露制作/审稿元话语：严禁出现“现有卡库”“现有证据卡”“正式制作前”“待补证”“待核验原文”等面向创作者的内部备注。`,
   },
 };
 

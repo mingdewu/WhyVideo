@@ -632,9 +632,9 @@ async function uploadYoutubeVideo() {
       privacyStatus: privacy,
       title,
       titles: {
-        zh: selectedLangs.includes('zh') ? (drafts.zh?.title || '') : '',
-        en: selectedLangs.includes('en') ? (drafts.en?.title || '') : '',
-        ja: selectedLangs.includes('ja') ? (drafts.ja?.title || '') : '',
+        zh: selectedLangs.includes('zh') ? (publishLangDrafts.zh?.title || '') : '',
+        en: selectedLangs.includes('en') ? (publishLangDrafts.en?.title || '') : '',
+        ja: selectedLangs.includes('ja') ? (publishLangDrafts.ja?.title || '') : '',
       },
       coverDone: !cover,
       localizationsDone: !hasLoc,

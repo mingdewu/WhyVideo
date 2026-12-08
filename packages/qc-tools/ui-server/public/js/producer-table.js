@@ -167,6 +167,7 @@ window.observeLazySceneVideos = observeLazySceneVideos;
         const iName = (visualConfig.imageModel || 'flux-1-schnell').split('/').pop();
 
         let innerContent = '';
+        let aiPreviewHtml = '';
 
         if (curTargetMode === 'video') {
           const aiShortInfo = hasGeneratedVideo
@@ -193,42 +194,40 @@ window.observeLazySceneVideos = observeLazySceneVideos;
                 <span>🎬 一键生成真实动态视频 (${pName})</span>
               </button>
             </div>
-
-            <!-- 实体视频行内真实播放器或预览占位 -->
-            ${hasGeneratedVideo ? `
-              <div class="rounded-xl border border-ok-line bg-media aspect-[16/9] relative overflow-hidden group shadow-lg">
-                <video data-lazy-src="${generatedVideoSrc}#t=1" controls playsinline preload="none" onloadedmetadata="checkVideoElementDuration(this, ${idx})" class="w-full h-full object-cover"></video>
-                <div class="absolute top-2 left-2 bg-media/80 backdrop-blur-md px-2 py-0.5 rounded text-[9px] font-black text-ink-inverse border border-ok-line flex items-center gap-1 pointer-events-none">
-                  <span>✅ 实体 MP4 视频就绪 (时长: ${durSec}s)</span>
-                </div>
+          `;
+          aiPreviewHtml = hasGeneratedVideo ? `
+            <div class="rounded-xl border border-ok-line bg-media aspect-[16/9] relative overflow-hidden group shadow-lg">
+              <video data-lazy-src="${generatedVideoSrc}#t=1" controls playsinline preload="none" onloadedmetadata="checkVideoElementDuration(this, ${idx})" class="w-full h-full object-cover"></video>
+              <div class="absolute top-2 left-2 bg-media/80 backdrop-blur-md px-2 py-0.5 rounded text-[9px] font-black text-ink-inverse border border-ok-line flex items-center gap-1 pointer-events-none">
+                <span>✅ 实体 MP4 视频就绪 (时长: ${durSec}s)</span>
               </div>
-              <div id="aiVideoShortWarn_${idx}" class="${aiShortInfo.isTooShort ? '' : 'hidden '}px-2.5 py-1.5 rounded-lg bg-danger-soft border border-danger-line text-danger text-[11px] font-bold flex items-center gap-1.5 shadow-sm">
-                ${aiShortInfo.isTooShort ? buildVideoShortWarnText(aiShortInfo, durSec) : ''}
+            </div>
+            <div id="aiVideoShortWarn_${idx}" class="${aiShortInfo.isTooShort ? '' : 'hidden '}px-2.5 py-1.5 rounded-lg bg-danger-soft border border-danger-line text-danger text-[11px] font-bold flex items-center gap-1.5 shadow-sm">
+              ${aiShortInfo.isTooShort ? buildVideoShortWarnText(aiShortInfo, durSec) : ''}
+            </div>
+          ` : `
+            <div class="rounded-xl border border-ok-line p-2.5 shadow-inner aspect-[16/9] flex flex-col justify-between relative overflow-hidden group bg-subtle">
+              <div class="flex items-center justify-between">
+                <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-ok-soft text-ok border border-ok-line">
+                  待生成 · 🎬 实体动态视频 (MP4)
+                </span>
+                <span class="text-[9px] text-ink-muted font-mono">1920x1080 · ${durSec}s</span>
               </div>
-            ` : `
-              <div class="rounded-xl border border-ok-line p-2.5 shadow-inner aspect-[16/9] flex flex-col justify-between relative overflow-hidden group bg-subtle">
-                <div class="flex items-center justify-between">
-                  <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-ok-soft text-ok border border-ok-line">
-                    待生成 · 🎬 实体动态视频 (MP4)
-                  </span>
-                  <span class="text-[9px] text-ink-muted font-mono">1920x1080 · ${durSec}s</span>
-                </div>
 
-                <div class="my-auto text-center px-1">
-                  <h4 class="text-xs font-bold text-ink line-clamp-2">
-                    ${scene.narration_text}
-                  </h4>
-                  <p class="text-[10px] text-ok mt-1 line-clamp-1 font-mono">
-                    ${ppt.custom_prompt ? ('🎯 ' + ppt.custom_prompt) : (kws.length ? ('标志: ' + kws.join(' · ')) : '等待指令')}
-                  </p>
-                </div>
-
-                <div class="flex items-center justify-between pt-1 border-t border-ok-line text-[9px] text-ok">
-                  <span>⚡ 点击上方按钮调用 ${pName} 生成实体视频</span>
-                  <span>⏱️ 需 ${durSec}s</span>
-                </div>
+              <div class="my-auto text-center px-1">
+                <h4 class="text-xs font-bold text-ink line-clamp-2">
+                  ${scene.narration_text}
+                </h4>
+                <p class="text-[10px] text-ok mt-1 line-clamp-1 font-mono">
+                  ${ppt.custom_prompt ? ('🎯 ' + ppt.custom_prompt) : (kws.length ? ('标志: ' + kws.join(' · ')) : '等待指令')}
+                </p>
               </div>
-            `}
+
+              <div class="flex items-center justify-between pt-1 border-t border-ok-line text-[9px] text-ok">
+                <span>⚡ 点击上方按钮调用 ${pName} 生成实体视频</span>
+                <span>⏱️ 需 ${durSec}s</span>
+              </div>
+            </div>
           `;
         } else if (curTargetMode === 'image') {
           // 🖼️ 超写实实景图形态
@@ -250,24 +249,23 @@ window.observeLazySceneVideos = observeLazySceneVideos;
                 <span>🖼️ 一键生成超清实景图 (${iName})</span>
               </button>
             </div>
-
-            ${hasPreviewImage ? `
-              <div class="rounded-xl border border-ok-line bg-media aspect-[16/9] relative overflow-hidden group shadow-lg">
-                <img src="${scene.preview_image_url}" class="w-full h-full object-cover transition duration-300 group-hover:scale-105 cursor-pointer" alt="Image Still 1080p" onclick="window.open('${scene.preview_image_url}')" />
-                <div class="absolute top-2 left-2 bg-media/80 backdrop-blur-md px-2 py-0.5 rounded text-[9px] font-black text-ink-inverse border border-ok-line">
-                  <span>✅ 超清实景图已挂载</span>
-                </div>
-                <a href="${scene.preview_image_url}" target="_blank" class="absolute top-2 right-2 bg-info-soft hover:bg-info-solid text-info hover:text-ink-inverse px-2 py-0.5 rounded text-[10px] font-bold border border-info-line flex items-center gap-1 shadow transition z-20">
-                  🔍 查看大图
-                </a>
+          `;
+          aiPreviewHtml = hasPreviewImage ? `
+            <div class="rounded-xl border border-ok-line bg-media aspect-[16/9] relative overflow-hidden group shadow-lg">
+              <img src="${scene.preview_image_url}" class="w-full h-full object-cover transition duration-300 group-hover:scale-105 cursor-pointer" alt="Image Still 1080p" onclick="window.open('${scene.preview_image_url}')" />
+              <div class="absolute top-2 left-2 bg-media/80 backdrop-blur-md px-2 py-0.5 rounded text-[9px] font-black text-ink-inverse border border-ok-line">
+                <span>✅ 超清实景图已挂载</span>
               </div>
-            ` : `
-              <div class="rounded-xl border border-info-line bg-subtle p-2.5 aspect-[16/9] flex flex-col justify-between">
-                <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-info-soft text-info w-fit">待生成 · 超清实景图</span>
-                <p class="text-xs text-center text-ink-secondary line-clamp-2">${scene.narration_text}</p>
-                <div class="text-[9px] text-info text-center">点击上方按钮由 ${iName} 生成超清实景图</div>
-              </div>
-            `}
+              <a href="${scene.preview_image_url}" target="_blank" class="absolute top-2 right-2 bg-info-soft hover:bg-info-solid text-info hover:text-ink-inverse px-2 py-0.5 rounded text-[10px] font-bold border border-info-line flex items-center gap-1 shadow transition z-20">
+                🔍 查看大图
+              </a>
+            </div>
+          ` : `
+            <div class="rounded-xl border border-info-line bg-subtle p-2.5 aspect-[16/9] flex flex-col justify-between">
+              <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-info-soft text-info w-fit">待生成 · 超清实景图</span>
+              <p class="text-xs text-center text-ink-secondary line-clamp-2">${scene.narration_text}</p>
+              <div class="text-[9px] text-info text-center">点击上方按钮由 ${iName} 生成超清实景图</div>
+            </div>
           `;
         } else {
           // 📊 动效排版卡片形态
@@ -304,27 +302,26 @@ window.observeLazySceneVideos = observeLazySceneVideos;
                 <span>🎨 一键由 AI 绘制 PPT 动态卡片 (${iName})</span>
               </button>
             </div>
-
-            ${hasPreviewImage ? `
-              <div class="rounded-xl border border-ok-line bg-media aspect-[16/9] relative overflow-hidden group shadow-lg">
-                <img src="${scene.preview_image_url}" class="w-full h-full object-cover transition duration-300 group-hover:scale-105 cursor-pointer" alt="AI Presentation Card" onclick="window.open('${scene.preview_image_url}')" />
-                <div class="absolute top-2 left-2 bg-media/80 backdrop-blur-md px-2 py-0.5 rounded text-[9px] font-black text-ink-inverse border border-ok-line">
-                  <span>✅ AI 绘制 PPT 动态卡片 (${iName})</span>
-                </div>
-                <a href="${scene.preview_image_url}" target="_blank" class="absolute top-2 right-2 bg-accent-soft hover:bg-action-hover text-accent hover:text-ink-inverse px-2 py-0.5 rounded text-[10px] font-bold border border-accent-line flex items-center gap-1 shadow transition z-20">
-                  🔍 查看大图
-                </a>
+          `;
+          aiPreviewHtml = hasPreviewImage ? `
+            <div class="rounded-xl border border-ok-line bg-media aspect-[16/9] relative overflow-hidden group shadow-lg">
+              <img src="${scene.preview_image_url}" class="w-full h-full object-cover transition duration-300 group-hover:scale-105 cursor-pointer" alt="AI Presentation Card" onclick="window.open('${scene.preview_image_url}')" />
+              <div class="absolute top-2 left-2 bg-media/80 backdrop-blur-md px-2 py-0.5 rounded text-[9px] font-black text-ink-inverse border border-ok-line">
+                <span>✅ AI 绘制 PPT 动态卡片 (${iName})</span>
               </div>
-            ` : `
-              <div class="rounded-xl border border-accent-line p-2.5 shadow-inner aspect-[16/9] flex flex-col justify-between bg-subtle">
-                <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-accent-soft text-accent w-fit">待生成 · AI PPT 动态卡片</span>
-                <div class="my-auto text-center px-1">
-                  <h4 class="text-sm font-black text-accent">${mainTitle}</h4>
-                  <p class="text-[10px] text-ink-secondary mt-1 line-clamp-1">${subtitle}</p>
-                </div>
-                <div class="text-[9px] text-accent text-center">点击上方按钮由 ${iName} 绘制 16:9 专业 PPT 信息图卡片</div>
+              <a href="${scene.preview_image_url}" target="_blank" class="absolute top-2 right-2 bg-accent-soft hover:bg-action-hover text-accent hover:text-ink-inverse px-2 py-0.5 rounded text-[10px] font-bold border border-accent-line flex items-center gap-1 shadow transition z-20">
+                🔍 查看大图
+              </a>
+            </div>
+          ` : `
+            <div class="rounded-xl border border-accent-line p-2.5 shadow-inner aspect-[16/9] flex flex-col justify-between bg-subtle">
+              <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-accent-soft text-accent w-fit">待生成 · AI PPT 动态卡片</span>
+              <div class="my-auto text-center px-1">
+                <h4 class="text-sm font-black text-accent">${mainTitle}</h4>
+                <p class="text-[10px] text-ink-secondary mt-1 line-clamp-1">${subtitle}</p>
               </div>
-            `}
+              <div class="text-[9px] text-accent text-center">点击上方按钮由 ${iName} 绘制 16:9 专业 PPT 信息图卡片</div>
+            </div>
           `;
         }
 
@@ -633,12 +630,20 @@ window.observeLazySceneVideos = observeLazySceneVideos;
         hiddenFile.onchange = (e) => uploadFileForRow(idx, e.target.files[0]);
         td6.appendChild(hiddenFile);
 
-        // Keep the manual media slot under its narration, independent of the editing controls in column four.
-        if (!isAi) {
+        // Keep the media preview under its narration in column 2, independent of the editing controls in column 4.
+        const cutPicker = td2.querySelector('#charCutPicker_' + idx);
+        if (isAi) {
+          if (aiPreviewHtml) {
+            const aiMediaSlot = document.createElement('div');
+            aiMediaSlot.id = 'aiMediaSlot_' + idx;
+            aiMediaSlot.className = 'mt-3 space-y-1.5';
+            aiMediaSlot.innerHTML = aiPreviewHtml;
+            td2.insertBefore(aiMediaSlot, cutPicker);
+          }
+        } else {
           const mediaSlot = td6.querySelector('#dropzone_' + idx);
           if (mediaSlot) {
             mediaSlot.remove();
-            const cutPicker = td2.querySelector('#charCutPicker_' + idx);
             td2.insertBefore(mediaSlot, cutPicker);
           }
         }

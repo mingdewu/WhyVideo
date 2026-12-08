@@ -13,6 +13,15 @@
           </span>
         </div>
         <div class="flex items-center gap-2 text-xs flex-wrap">
+          <div class="inline-flex items-center gap-1 bg-subtle p-0.5 rounded-xl border border-accent-line">
+            <select id="wAutopilotModeSelect" class="bg-transparent text-[11px] font-bold text-ink-secondary px-1.5 py-0.5 rounded-lg focus:outline-none cursor-pointer" title="选择自动流水线模式：步步确认会在每步结束后弹窗询问 OK 或修改；连续托管将一路自动跑到终稿">
+              <option value="confirm" selected>步步确认</option>
+              <option value="auto">连续托管</option>
+            </select>
+            <button type="button" id="btnStartWriterAutopilot" onclick="startWriterAutopilot()" class="px-2.5 py-1 rounded-lg bg-action hover:bg-action-hover disabled:opacity-60 disabled:cursor-not-allowed text-ink-inverse text-[11px] font-extrabold transition flex items-center gap-1 shadow-sm cursor-pointer" title="从当前未完成阶段开始，引导式自动执行 1→5 步并逐步确认">
+              <span>🚀 一键引导生成 (1→5)</span>
+            </button>
+          </div>
           <span id="writerPersistenceStatusBadge" class="px-2.5 py-0.5 rounded-full font-bold bg-ok-soft text-ok border border-ok-line" title="显示当前文案创作台内容是否已写入本地 projects/<projectId>/data/">
             ✅ 已同步本地
           </span>
@@ -49,6 +58,25 @@
           <span class="w-5 h-5 rounded-full bg-subtle text-ink-secondary font-bold flex items-center justify-center text-[11px] shrink-0">5</span>
           <div class="text-xs font-bold truncate">全文统稿与定稿</div>
         </button>
+      </div>
+
+      <!-- 顶部引导式流水线实时进度 / 暂停续跑条 -->
+      <div id="wAutopilotBanner" class="hidden mt-2 px-3 py-2 rounded-xl border border-accent-line bg-accent-soft flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="wAutopilotBannerIcon" class="text-sm shrink-0">🚀</span>
+          <span id="wAutopilotBannerText" class="font-bold text-ink truncate">引导式自动流水线运行中...</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="btnAutopilotResume" onclick="resumeWriterAutopilotFromPause()" class="hidden px-2.5 py-1 rounded-lg bg-ok-solid hover:bg-ok-hover text-ink-inverse text-[11px] font-extrabold transition cursor-pointer shadow-sm">
+            ▶️ 保存并继续下一步
+          </button>
+          <button type="button" id="btnAutopilotPause" onclick="requestPauseWriterAutopilot()" class="hidden px-2.5 py-1 rounded-lg bg-surface hover:bg-muted border border-warn-line text-warn text-[11px] font-bold transition cursor-pointer">
+            ⏸️ 本步完成后暂停
+          </button>
+          <button type="button" id="btnAutopilotStop" onclick="stopWriterAutopilot()" class="px-2.5 py-1 rounded-lg bg-surface hover:bg-danger-soft border border-danger-line text-danger text-[11px] font-bold transition cursor-pointer">
+            ⏹️ 退出引导
+          </button>
+        </div>
       </div>
     </div>
 
@@ -133,12 +161,12 @@
           <div class="grid grid-cols-2 gap-2">
             <div>
               <label class="block text-[11px] text-ink-muted mb-1">⏱️ 目标时长 (分钟)</label>
-              <input type="number" id="wInputDuration" value="25" min="3" max="60" oninput="onWriterDurationInputChange(this.value)"
+              <input type="number" id="wInputDuration" value="5" min="3" max="60" oninput="onWriterDurationInputChange(this.value)"
                 class="w-full bg-input text-ink font-mono text-xs px-2.5 py-1.5 rounded-lg border border-line focus:outline-none focus:border-ink" />
             </div>
             <div>
               <label class="block text-[11px] text-ink-muted mb-1">📑 规划章节数</label>
-              <input type="number" id="wInputChapterCount" value="6" min="2" max="8"
+              <input type="number" id="wInputChapterCount" value="3" min="2" max="8"
                 class="w-full bg-input text-ink font-mono text-xs px-2.5 py-1.5 rounded-lg border border-line focus:outline-none focus:border-ink" />
             </div>
           </div>
@@ -189,17 +217,20 @@
           </div>
 
           <p class="text-[11px] text-ink-muted leading-relaxed">
-            支持手动粘贴历史文献，亦可点击下方一键联网调查事实真相并自动充实资料库，无需每次手动搜集。
+            支持直接粘贴新闻/报告链接（自动读取网页正文）、手动粘贴文献，或点击下方一键联网调查充实资料库。
           </p>
 
-          <textarea id="wInputMaterials" rows="3" placeholder="可手动粘贴文献记载、统计数字，亦可留空——系统将自动联网考证事实真相并补充资料..."
+          <textarea id="wInputMaterials" rows="3" placeholder="可直接粘贴新闻/研究报告链接（每行一个，系统自动读取正文），或粘贴文献文字；留空则自动联网考证..."
             class="w-full bg-input text-ink text-xs p-2.5 rounded-xl border border-line focus:outline-none focus:border-ink font-mono leading-relaxed resize-y"></textarea>
 
           <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
             <span id="wMaterialWordCount" class="text-[11px] text-ink-muted">已就绪资料：0 字</span>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
               <button type="button" onclick="loadSampleMaterialToWriter()" class="text-xs text-accent hover:underline cursor-pointer">
                 💡 示例资料
+              </button>
+              <button type="button" onclick="aiExtractMaterialUrls()" id="btnExtractMaterialUrls" class="px-2 py-1 text-xs font-bold rounded-lg bg-surface hover:bg-muted disabled:opacity-60 disabled:cursor-not-allowed text-ink-secondary border border-line transition flex items-center gap-1 cursor-pointer shadow-sm" title="立即读取资料框中粘贴的网址正文（生成 Brief / 证据卡 / 大纲时也会自动读取）">
+                <span>🔗 读取链接</span>
               </button>
               <button type="button" onclick="aiAutoResearchMaterials()" id="btnAutoResearchMaterials" class="px-2.5 py-1 text-xs font-bold rounded-lg bg-info-soft hover:bg-info-soft disabled:opacity-60 disabled:cursor-not-allowed text-info border border-info-line transition flex items-center gap-1 cursor-pointer shadow-sm">
                 <span>🌐 联网调查事实补充资料</span>
@@ -268,8 +299,8 @@
               </div>
 
               <div>
-                <label class="block text-xs font-bold text-ink-secondary mb-1">⚡ 开篇前2分钟简短直接答案 (Immediate Short Answer)</label>
-                <textarea id="wBriefShortAnswer" rows="2" placeholder="先用 2~4 句话给出客观清晰的答案框架，拒绝卖关子拖延，让观众一听就懂核心因果链条..."
+                <label class="block text-xs font-bold text-ink-secondary mb-1">⚡ 开篇分层剥洋葱路线图 (Opening Roadmap)</label>
+                <textarea id="wBriefShortAnswer" rows="2" placeholder="用 2~3 句干脆利落的人话点明全片核心层次（先立基座 → 拐弯揭冲突/真账本 → 参照对比），留住压轴期待，拒写论文免责摘要..."
                   class="w-full bg-input text-ink text-xs p-2.5 rounded-xl border border-line focus:outline-none focus:border-ink font-sans leading-relaxed"></textarea>
               </div>
 
@@ -281,7 +312,7 @@
                 </div>
                 <div>
                   <label class="block text-xs font-bold text-ink-secondary mb-1">🚫 内容禁区与排外排除规范</label>
-                  <input type="text" id="wBriefTaboos" value="严禁模仿特定博主口吻、零编造数据年代、禁用排外与煽情口吻"
+                  <input type="text" id="wBriefTaboos" value="严禁模仿特定博主口吻、零编造数据年代、严禁免责声明刷屏与跨章重复报数"
                     class="w-full bg-input text-ink text-xs px-3 py-1.5 rounded-xl border border-line focus:outline-none focus:border-ink" />
                 </div>
               </div>
@@ -370,7 +401,7 @@
               <h3 class="text-sm font-black text-ink flex items-center gap-2">
                 <span>🗂️ 阶段 2：证据卡提取与事实分型 (Evidence Cards Review)</span>
               </h3>
-              <p class="text-[11px] text-ink-muted">单一主张原则 · 严格区分事实(verified_fact)与传说(legend_or_anecdote)</p>
+              <p class="text-[11px] text-ink-muted">单一主张原则 · 兼顾真假核验与抛物线角色（反差切口 / 立基座 / 冲突账本 / 参照对比）</p>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
               <button type="button" onclick="saveStep2EvidenceCards()" class="px-3 py-1.5 rounded-xl bg-surface hover:bg-muted border border-warn-line text-warn text-xs font-bold transition flex items-center gap-1 cursor-pointer">
@@ -385,6 +416,9 @@
             </div>
           </div>
           <div id="wStep2AiStatus" class="hidden px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 shrink-0" role="status" aria-live="polite"></div>
+
+          <!-- 证据抛物线结构分布与缺料提示 -->
+          <div id="wEvidenceArcSummary" class="hidden px-3 py-2 rounded-xl bg-subtle border border-line text-[11px] flex flex-wrap items-center justify-between gap-2 shrink-0"></div>
 
           <!-- 证据卡列表容器 -->
           <div id="wEvidenceCardsList" class="space-y-2.5 flex-1 min-h-0 overflow-y-auto pr-1">
@@ -413,7 +447,7 @@
               <h3 class="text-sm font-black text-ink flex items-center gap-2">
                 <span>📑 阶段 3：完整大纲策划 (Outline Gate)</span>
               </h3>
-              <p class="text-[11px] text-ink-muted">单章单问原则 · 层层递进 · 绑定证据卡 · 严禁未审核即写正文</p>
+              <p class="text-[11px] text-ink-muted">三幕抛物线递进 · 立基座 ➔ 大拐弯揭账本 ➔ 参照对比穿透 · 核心数据一章独占</p>
             </div>
             <div class="flex items-center gap-2">
               <button type="button" onclick="saveOutlineManual()" class="px-3 py-1.5 rounded-xl card hover:border-ink text-xs font-bold text-accent transition flex items-center gap-1 cursor-pointer">
@@ -429,11 +463,11 @@
           <!-- 开篇反差设计 -->
           <div class="p-2.5 rounded-xl bg-subtle border border-line space-y-1.5 shrink-0">
             <div class="text-xs font-bold text-accent flex items-center gap-1.5">
-              <span>🪝 开篇反差切入与直接答案 (Opening Hook)</span>
+              <span>🪝 开篇反差立靶与分层剥洋葱路线图 (Opening Hook)</span>
             </div>
-            <input type="text" id="wOutlineOpeningQuestion" placeholder="开篇具体反常矛盾..."
+            <input type="text" id="wOutlineOpeningQuestion" placeholder="前20秒甩出的具象反差物件、双标现象或刺眼账单..."
               class="w-full bg-input text-ink text-xs px-3 py-1 rounded-lg border border-line focus:outline-none focus:border-ink" />
-            <textarea id="wOutlineOpeningAnswer" rows="1" placeholder="开篇简短直接结论..."
+            <textarea id="wOutlineOpeningAnswer" rows="1" placeholder="分层剥洋葱总路线图（点明核心几层与压轴看点，拒做论文免责摘要）..."
               class="w-full bg-input text-ink-secondary text-xs px-3 py-1.5 rounded-lg border border-line focus:outline-none focus:border-ink"></textarea>
           </div>
 
@@ -454,7 +488,7 @@
               <span>🏁 全片唯一终局收尾规划 (Single Ending Plan)</span>
               <span class="text-[10px] text-ink-muted font-normal">全片只准保留一个正式结尾，严禁在中间各章作总结</span>
             </div>
-            <input type="text" id="wOutlineEndingTakeaway" placeholder="回扣核心问题，升华本质运转机制..."
+            <input type="text" id="wOutlineEndingTakeaway" placeholder="扣回开篇靶子、拧紧表象与本质的反差，用 1~2 句锋利人话金句收束..."
               class="w-full bg-input text-ink text-xs px-3 py-1 rounded-lg border border-line focus:outline-none focus:border-ink" />
           </div>
 
@@ -486,6 +520,9 @@
             <div class="flex items-center gap-2 flex-wrap">
               <button type="button" onclick="saveCurrentChapterDraft()" class="px-3.5 py-1.5 rounded-xl bg-surface hover:bg-muted border border-warn-line text-warn text-xs font-bold transition flex items-center gap-1 cursor-pointer">
                 <span>💾 保存本章</span>
+              </button>
+              <button type="button" onclick="startBatchWriteRemainingChapters()" id="btnAiWriteAllChapters" class="px-3.5 py-1.5 rounded-xl bg-accent-soft hover:bg-accent-soft disabled:opacity-60 disabled:cursor-not-allowed border border-accent-line text-accent text-xs font-bold transition flex items-center gap-1 cursor-pointer" title="按大纲顺序串行撰写全部尚未完成的章节，写完后询问是否进入全文统稿">
+                <span>⚡ 一键连写剩余章节</span>
               </button>
               <button type="button" onclick="aiWriteCurrentChapter()" id="btnAiWriteChapter" class="px-3.5 py-1.5 rounded-xl bg-action hover:bg-action-hover disabled:opacity-60 disabled:cursor-not-allowed text-ink-inverse text-xs font-bold transition flex items-center gap-1 shadow cursor-pointer">
                 <span>🤖 AI 撰写当前章节</span>
@@ -519,33 +556,33 @@
           <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 flex-1 min-h-0">
             <div class="flex flex-col min-h-0">
               <label class="block text-xs font-bold text-warn mb-1 shrink-0">
-                1️⃣ 章节问题或矛盾 (承接上文悬念，抛出本章反差)
+                1️⃣ 冲突切入 / 拐弯承接 (承接上文悬念或大拐弯，抛推进式真设问)
               </label>
-              <textarea id="wSec1Question" oninput="updateCurrentChapterLiveWordCount()" placeholder="三五句话点出本章要解决的具体矛盾或反常现象..."
+              <textarea id="wSec1Question" oninput="updateCurrentChapterLiveWordCount()" placeholder="紧接上文悬念或直接拐弯切入本章核心矛盾，短促有力..."
                 class="flex-1 min-h-[85px] w-full bg-input text-ink text-xs p-2.5 rounded-xl border border-line focus:outline-none focus:border-ink leading-relaxed resize-none"></textarea>
             </div>
 
             <div class="flex flex-col min-h-0">
               <label class="block text-xs font-bold text-info mb-1 shrink-0">
-                2️⃣ 形成机制或背景 (拆解气候/运输/技术/商业/制度底层逻辑)
+                2️⃣ 底层齿轮与利益账本 (讲透制度/技术/成本算盘，常识一句话过)
               </label>
-              <textarea id="wSec2Mechanism" oninput="updateCurrentChapterLiveWordCount()" placeholder="清晰拆解运作逻辑，把复杂概念拆成听得懂的因果链条..."
+              <textarea id="wSec2Mechanism" oninput="updateCurrentChapterLiveWordCount()" placeholder="干脆拆解背后的制度牌照、技术门槛或真实利益算盘，不拿常识注水..."
                 class="flex-1 min-h-[85px] w-full bg-input text-ink text-xs p-2.5 rounded-xl border border-line focus:outline-none focus:border-ink leading-relaxed resize-none"></textarea>
             </div>
 
             <div class="flex flex-col min-h-0">
               <label class="block text-xs font-bold text-ok mb-1 shrink-0">
-                3️⃣ 有来源的具体例子 (基于证据卡，具象平实，严禁伪造内心戏)
+                3️⃣ 硬核实证与参照对比 (基于证据卡，用具体事件与对比出金句，禁免责刷屏)
               </label>
-              <textarea id="wSec3Examples" oninput="updateCurrentChapterLiveWordCount()" placeholder="具体案例、器物细节、动作或数据对比，必须严格有证据卡支持..."
+              <textarea id="wSec3Examples" oninput="updateCurrentChapterLiveWordCount()" placeholder="具体事件、账单数字或同行/跨界降维对比，严格绑定证据卡且不跨章复读..."
                 class="flex-1 min-h-[85px] w-full bg-input text-ink text-xs p-2.5 rounded-xl border border-line focus:outline-none focus:border-ink leading-relaxed resize-none"></textarea>
             </div>
 
             <div class="flex flex-col min-h-0">
               <label class="block text-xs font-bold text-accent mb-1 shrink-0">
-                4️⃣ 小结与自然过渡 (收束本章子问题，引出下一章疑问，非终章严禁总结)
+                4️⃣ 锋利钉结论与搭桥 (短句钉回主线并钩住下一章，去机械报数腔)
               </label>
-              <textarea id="wSec4Transition" oninput="updateCurrentChapterLiveWordCount()" placeholder="简短收束本章，并抛出下一章的悬念..."
+              <textarea id="wSec4Transition" oninput="updateCurrentChapterLiveWordCount()" placeholder="一句锋利判断钉住本章结论，顺势抛出更深一层矛盾钩住下一章..."
                 class="flex-1 min-h-[85px] w-full bg-input text-ink text-xs p-2.5 rounded-xl border border-line focus:outline-none focus:border-ink leading-relaxed resize-none"></textarea>
             </div>
           </div>
@@ -693,6 +730,30 @@
 
       </div>
 
+    </div>
+
+    <!-- 引导式流水线：阶段结果审核与决策弹窗 -->
+    <div id="writerAutopilotModal" class="hidden fixed inset-0 z-[9500] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="wAutopilotModalTitle" onclick="if (event.target === this && typeof handleAutopilotModalBackdrop === 'function') handleAutopilotModalBackdrop()">
+      <div class="card w-full max-w-2xl rounded-2xl border border-accent-line shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+        <div class="px-5 py-3.5 border-b border-line bg-subtle flex items-start justify-between gap-3">
+          <div class="space-y-1 min-w-0">
+            <span id="wAutopilotModalBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-accent-soft text-accent border border-accent-line">
+              阶段审核
+            </span>
+            <h3 id="wAutopilotModalTitle" class="text-base font-black text-ink leading-snug">本步已生成</h3>
+            <p id="wAutopilotModalSubtitle" class="text-xs text-ink-muted leading-relaxed"></p>
+          </div>
+          <button type="button" onclick="if (typeof handleAutopilotModalBackdrop === 'function') handleAutopilotModalBackdrop()" class="px-2 py-1 rounded-lg text-xs text-ink-muted hover:text-ink hover:bg-muted transition cursor-pointer shrink-0" title="暂停并留在当前页面修改">
+            ✕
+          </button>
+        </div>
+
+        <div id="wAutopilotModalWarn" class="hidden mx-5 mt-3 px-3 py-2 rounded-xl border border-warn-line bg-warn-soft text-warn text-xs font-semibold leading-relaxed"></div>
+
+        <div id="wAutopilotModalPreview" class="px-5 py-3.5 max-h-[45vh] overflow-y-auto space-y-2.5 text-xs text-ink leading-relaxed"></div>
+
+        <div id="wAutopilotModalActions" class="px-5 py-3.5 border-t border-line bg-subtle flex flex-wrap items-center justify-end gap-2"></div>
+      </div>
     </div>
 
   </div>
