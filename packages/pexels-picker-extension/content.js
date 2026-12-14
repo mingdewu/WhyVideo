@@ -6,29 +6,12 @@
     } catch (e) {}
   }
 
-  let sessionState = null;
-  try {
-    sessionState = await chrome.runtime.sendMessage({ type: 'CHECK_WHYVIDEO_PICK_SESSION' });
-  } catch (e) {}
-
-  let savedRow = null;
-  try {
-    const raw = sessionStorage.getItem('whyvideo_pexels_row');
-    if (raw !== null && /^\d+$/.test(raw)) savedRow = Number(raw);
-  } catch (e) {}
-
-  const isWhyVideoPicker =
-    Boolean(sessionState && sessionState.active) ||
-    window.name === 'whyvideo_pexels_picker' ||
-    Boolean(hashMatch) ||
-    (savedRow !== null && Boolean(window.opener));
-
-  if (!isWhyVideoPicker) return;
-
-  const activeToken = (sessionState && sessionState.token) || '';
-  const rowIdx = Number.isInteger(sessionState?.rowIdx)
-    ? sessionState.rowIdx
-    : (hashMatch ? Number(hashMatch[1]) : savedRow);
+  const hashToken = location.hash.match(/whyvideo_pick=([a-f0-9]{32})/)?.[1];
+  if (hashToken) sessionStorage.setItem('whyvideo_pick_token', hashToken);
+  const activeToken = hashToken || sessionStorage.getItem('whyvideo_pick_token');
+  if (!activeToken) return;
+  const rowIdx = Number(sessionStorage.getItem('whyvideo_pexels_row'));
+  await chrome.runtime.sendMessage({type:'CHECK_WHYVIDEO_PICK_SESSION'}).catch(() => {});
 
   const extractVideoId = (container) => {
     const link = container.querySelector('a[href*="/video/"]') || (container.matches('a[href*="/video/"]') ? container : null);

@@ -106,3 +106,14 @@ test('pexels pick relay rejects non-loopback requests and invalid tokens', async
   );
   assert.equal(badTokRes.statusCode, 404);
 });
+
+test('two studio projects can receive their own video selections', async () => {
+  const first = startPexelsPickSession({projectId:'a', rowIdx:2});
+  const second = startPexelsPickSession({projectId:'b', rowIdx:2});
+  const path = '/api/pexels-pick/submit';
+  const url = 'https://example.com/watch/123';
+  await handlePexelsExtensionBridge(makeReq('POST', path, {token:first.token, url}),
+    makeRes(), new URL(path, 'http://localhost:4200'), path);
+  assert.equal(getPexelsPickStatus(first.token).picked.url, url);
+  assert.equal(getPexelsPickStatus(second.token).picked, null);
+});

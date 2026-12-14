@@ -479,7 +479,7 @@ window.observeLazySceneVideos = observeLazySceneVideos;
               <input type="url" id="urlDownloadInput_${idx}"
                      value="${pendingUrlVal}"
                      oninput="window._pendingDownloadUrls = window._pendingDownloadUrls || {}; window._pendingDownloadUrls[${idx}] = this.value; if(/pexels\\.com/i.test(this.value) && window._pexelsPickerRowIdx === ${idx} && typeof closePexelsPickerWindow === 'function') closePexelsPickerWindow();"
-                     placeholder="🔗 粘贴或从 Pexels 小窗选入视频链接..."
+                     placeholder="🔗 粘贴或从素材搜索小窗选入视频链接..."
                      onkeydown="if(event.key==='Enter') downloadUrlForRow(${idx}, 'head')"
                      class="w-full sm:w-0 min-w-0 basis-full sm:basis-auto sm:flex-1 px-2 py-1.5 rounded-lg bg-input border border-info-line text-ink text-[10px] placeholder:text-ink-muted focus:border-ink focus:ring-ink focus:outline-none" />
               <button type="button" id="urlDownloadHeadBtn_${idx}" onclick="downloadUrlForRow(${idx}, 'head')"
@@ -616,7 +616,7 @@ window.observeLazySceneVideos = observeLazySceneVideos;
                    onclick="document.getElementById('fileInput_${idx}').click()">
                 <span class="block text-info text-lg mb-0.5">📥</span>
                 <span class="block text-[11px] font-bold text-info">选择或拖入视频 / 图片</span>
-                <span class="block text-[9px] text-ink-muted mt-0.5">或点击 Step 0「🎬 Pexels」选片后在 Step 1 点前几秒下载</span>
+                <span class="block text-[9px] text-ink-muted mt-0.5">或点击 Step 0「Pexels」或「Google 视频」选片后在 Step 1 点前几秒下载</span>
               </button>
             </div>
           `;

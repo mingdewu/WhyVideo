@@ -47,11 +47,11 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
               </button>
             </div>
           </div>
+          <div class="flex gap-2 text-[10px] opacity-50"><button disabled>🎬 Pexels</button><button disabled>Google 视频</button></div>
         `;
       }
 
       const safeKw = escapeHtml(kw);
-      const encodedKw = encodeURIComponent(kw);
       const langPills = ['zh', 'en', 'ja'].map((code) => {
         const meta = KEYWORD_LANG_META[code];
         const isActive = code === activeLang;
@@ -69,24 +69,18 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
       }).join('');
 
       return `
-        <div class="flex items-center gap-1 text-[10px]">
-          <span class="text-[9px] text-info font-bold shrink-0" title="Step 0 · AI 唯一最佳搜索词">🔎</span>
-          <div class="flex-1 min-w-0 flex items-center justify-between rounded-md border border-info-line bg-info-soft overflow-hidden">
-            <span class="px-2 py-0.5 text-info font-bold truncate" title="${safeKw}">${safeKw}</span>
-            <button type="button" onclick="copySearchKeyword(event, decodeURIComponent('${encodedKw}'), this)" title="复制最佳搜索词「${safeKw}」"
-              class="px-1.5 py-1 border-l border-info-line text-info hover:text-ink hover:bg-info-soft cursor-pointer flex items-center justify-center shrink-0 transition">
-              ${GITHUB_COPY_SVG}
-            </button>
+        <div class="grid gap-1 text-[10px]">
+          <div class="flex items-center gap-1"><strong>生成搜索词</strong> ${langPills}
+            <button type="button" id="kwGenBtn_${idx}" title="重新生成" onclick="extractSearchKeywordsForRow(${idx}, {lang:'${activeLang}', forceChange:true})">↻</button>
           </div>
-          <button type="button" id="pexelsPickerBtn_${idx}" onclick="openPexelsPickerForRow(${idx})" title="打开 Pexels 横屏选片小窗口（选完视频自动回填链接并退出）"
-            class="px-1.5 py-0.5 rounded bg-ok-soft hover:bg-ok-solid text-ok hover:text-ink-inverse border border-ok-line font-bold text-[9px] cursor-pointer transition shrink-0 whitespace-nowrap">
-            🎬 Pexels
-          </button>
-          <div class="flex items-center gap-0.5 shrink-0">${langPills}</div>
-          <button type="button" id="kwGenBtn_${idx}" onclick="extractSearchKeywordsForRow(${idx}, { lang: '${activeLang}', forceChange: true })" title="换一个不同的${KEYWORD_LANG_META[activeLang].label}画面搜索词"
-            class="px-1.5 py-0.5 rounded bg-surface hover:bg-info-soft text-ink-secondary hover:text-info border border-line hover:border-info-line font-bold text-[9px] cursor-pointer transition shrink-0">
-            🔄
-          </button>
+          <div class="flex gap-1">
+            <input id="pickerKeyword_${idx}" aria-label="本次素材搜索词" class="min-w-0 flex-1 rounded border px-1" value="${safeKw}">
+            <button type="button" title="复制搜索词" onclick="copySearchKeyword(event, document.getElementById('pickerKeyword_${idx}').value, this)">${GITHUB_COPY_SVG}</button>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" class="rounded border px-2" onclick="openPexelsPickerForRow(${idx})">🎬 Pexels</button>
+            <button type="button" class="rounded border px-2" onclick="openPexelsPickerForRow(${idx}, true)">Google 视频</button>
+          </div>
         </div>
       `;
     }
@@ -249,16 +243,16 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
       }
     }
 
-    function openPexelsPickerForRow(idx) {
+    function openPexelsPickerForRow(idx, google = false) {
       const scene = manifestData?.scenes?.[idx];
       if (!scene) return;
       const kw = String(
-        scene.selected_search_keyword
+        document.getElementById('pickerKeyword_' + idx)?.value ?? (scene.selected_search_keyword
           || (scene.search_keyword_candidates && scene.search_keyword_candidates[0])
-          || ''
+          || '')
       ).trim();
       if (!kw) {
-        showToast('请先提炼一个搜索词，再打开 Pexels 选片');
+        showToast('请先提炼一个搜索词，再打开选片窗口');
         return;
       }
       const pexelsUrl = `https://www.pexels.com/search/videos/?q=${encodeURIComponent(kw)}&orientation=landscape#whyvideo_row=${idx}`;
@@ -274,7 +268,7 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
             window._pexelsPickerWin.close();
           }
         } catch (e) {}
-        const popup = window.open(pexelsUrl, 'whyvideo_pexels_picker', features);
+        const popup = window.open('about:blank', 'whyvideo_pexels_picker', features);
         if (!popup) {
           showToast('⚠️ 浏览器拦截了小窗口弹出，请允许 localhost 弹窗后重试');
           return;
@@ -282,8 +276,9 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
         window._pexelsPickerWin = popup;
         window._pexelsPickerRowIdx = idx;
         try { popup.focus(); } catch (e) {}
-        showToast(`🎬 已打开 Pexels 横屏小窗（${kw}），点击视频卡片「🎯 选入分镜」将自动回填链接并退出`);
+        showToast(`🎬 正在打开素材搜索（${kw}），点击视频卡片「🎯 选入分镜」将自动回填链接并退出`);
 
+        const project = activeProjectId;
         const startedAt = Date.now();
         fetch('/api/pexels-pick/start?project=' + encodeURIComponent(activeProjectId), {
           method: 'POST',
@@ -294,6 +289,10 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
           .then((startData) => {
             if (!startData || !startData.ok || !startData.token) return;
             const pickToken = startData.token;
+            if (popup !== window._pexelsPickerWin || project !== activeProjectId) return;
+            popup.location.href = google
+              ? 'https://www.google.com/search?tbm=vid&q=' + encodeURIComponent(kw) + '#whyvideo_pick=' + pickToken
+              : pexelsUrl + '&whyvideo_pick=' + pickToken;
             let ticks = 0;
             window._pexelsPickPollTimer = setInterval(async () => {
               ticks++;
@@ -304,19 +303,20 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
               try {
                 const stRes = await fetch('/api/pexels-pick/status?token=' + encodeURIComponent(pickToken) + '&consume=1');
                 const stData = await stRes.json();
+                if (popup !== window._pexelsPickerWin || project !== activeProjectId) return;
                 if (stData && stData.picked && stData.picked.url) {
                   stopPexelsPickPoller();
-                  applyPickedPexelsUrl(idx, stData.picked.url, stData.picked);
+                  applyPickedPexelsUrl(idx, stData.picked.url, { ...stData.picked, google });
                   return;
                 }
-                if (ticks === 9 && stData && !stData.extensionConnected && !window._pexelsExtWarned) {
+                if (!google && ticks === 9 && stData && !stData.extensionConnected && !window._pexelsExtWarned) {
                   window._pexelsExtWarned = true;
                   showToast('💡 未检测到「WhyVideo Pexels 选片助手」扩展：请在 chrome://extensions 开启开发者模式并加载 packages/pexels-picker-extension，即可一键选入 1080p 并自动关窗');
                 }
               } catch (e) {}
             }, 400);
           })
-          .catch(() => {});
+          .catch(() => { popup.close(); showToast('无法启动选片，请重试'); });
       }
     }
 
@@ -350,25 +350,30 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
         const sceneDur = (typeof getSharedVisualTiming === 'function')
           ? Number((getSharedVisualTiming(idx).durationMs / 1000).toFixed(1))
           : 0;
-        if (Number.isFinite(dur) && dur > 0) {
+        if (meta.google) {
+          metaEl.textContent = meta.currentTimeSec == null
+            ? '已选入链接，请填写起始秒数'
+            : '已定位到 ' + meta.currentTimeSec.toFixed(1) + ' 秒，点击「从该秒下载」截取 ' + sceneDur + ' 秒';
+          metaEl.classList.remove('hidden');
+        } else if (Number.isFinite(dur) && dur > 0) {
           const maxStart = sceneDur > 0 ? Math.max(0, Number((dur - sceneDur).toFixed(1))) : null;
           metaEl.textContent = maxStart !== null
             ? `🎬 已选 Pexels 1080p（原片 ${dur.toFixed(1)}s · 起始秒建议 ≤ ${maxStart}s）`
             : `🎬 已选 Pexels 1080p（原片 ${dur.toFixed(1)}s）`;
           metaEl.classList.remove('hidden');
         } else {
-          metaEl.textContent = '🎬 已回填 Pexels 视频链接，可直接点击「前几秒」或「从该秒下载」';
+          metaEl.textContent = '🎬 已回填视频链接，可直接点击「前几秒」或「从该秒下载」';
           metaEl.classList.remove('hidden');
         }
       }
       const startInput = document.getElementById('urlDownloadStart_' + idx);
-      if (startInput && Number.isFinite(Number(meta.currentTimeSec)) && Number(meta.currentTimeSec) > 0.5) {
-        startInput.value = Number(meta.currentTimeSec).toFixed(1);
+      if (startInput) {
+        startInput.value = Number.isFinite(meta.currentTimeSec) ? meta.currentTimeSec.toFixed(1) : '';
       }
       closePexelsPickerWindow();
-      const headBtn = document.getElementById('urlDownloadHeadBtn_' + idx);
-      if (headBtn) headBtn.focus();
-      showToast('✅ 已选入 Pexels 视频并关闭小窗，请点「前几秒」或「从该秒下载」');
+      const nextButton = document.getElementById((meta.currentTimeSec > 0 ? 'urlDownloadOffsetBtn_' : 'urlDownloadHeadBtn_') + idx);
+      nextButton?.focus();
+      showToast('✅ 已选入视频并关闭小窗，请点「前几秒」或「从该秒下载」');
       return true;
     }
 

@@ -2,38 +2,39 @@ import crypto from 'node:crypto';
 import { readBody } from './config.mjs';
 
 const SESSION_TTL_MS = 10 * 60 * 1000;
-let activeSession = null;
+const sessions = new Map();
+let latestToken = null;
 
 export function isLoopbackAddress(remoteAddress) {
   const addr = String(remoteAddress || '').trim();
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 }
 
-function getLiveSession() {
-  if (!activeSession) return null;
-  if (Date.now() - activeSession.createdAt > SESSION_TTL_MS) {
-    activeSession = null;
-    return null;
+function getLiveSession(token = latestToken) {
+  for (const [key, session] of sessions) {
+    if (Date.now() - session.createdAt > SESSION_TTL_MS) sessions.delete(key);
   }
-  return activeSession;
+  return sessions.get(token);
 }
 
 export function startPexelsPickSession({ projectId = '', rowIdx = 0 } = {}) {
   const token = crypto.randomBytes(16).toString('hex');
   const idx = Number.isInteger(Number(rowIdx)) ? Number(rowIdx) : 0;
-  activeSession = {
+  getLiveSession();
+  latestToken = token;
+  sessions.set(token, {
     token,
     projectId: String(projectId || ''),
     rowIdx: idx,
     createdAt: Date.now(),
     extensionSeenAt: 0,
     picked: null,
-  };
+  });
   return { ok: true, token, rowIdx: idx };
 }
 
 export function getPexelsPickStatus(token, consume = false) {
-  const session = getLiveSession();
+  const session = getLiveSession(token);
   if (!session || !token || session.token !== String(token)) {
     return { ok: true, active: false, extensionConnected: false, picked: null };
   }
@@ -90,7 +91,7 @@ export async function handlePexelsExtensionBridge(req, res, url, pathname) {
       sendJson(res, 400, { ok: false, error: '请求体格式无效' });
       return true;
     }
-    const session = getLiveSession();
+    const session = getLiveSession(body.token);
     if (!session || !body.token || String(body.token) !== session.token) {
       sendJson(res, 404, { ok: false, error: '选片会话已过期或不存在' });
       return true;
@@ -112,7 +113,7 @@ export async function handlePexelsExtensionBridge(req, res, url, pathname) {
       url: validUrl,
       pageUrl: String(body.pageUrl || '').trim(),
       durationSec: Number.isFinite(Number(body.durationSec)) ? Number(body.durationSec) : null,
-      currentTimeSec: Number.isFinite(Number(body.currentTimeSec)) ? Number(body.currentTimeSec) : 0,
+      currentTimeSec: Number.isFinite(body.currentTimeSec) && body.currentTimeSec >= 0 ? body.currentTimeSec : null,
       pickedAt: Date.now(),
     };
     sendJson(res, 200, { ok: true });
