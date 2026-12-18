@@ -117,3 +117,47 @@ test('two studio projects can receive their own video selections', async () => {
   assert.equal(getPexelsPickStatus(first.token).picked.url, url);
   assert.equal(getPexelsPickStatus(second.token).picked, null);
 });
+
+test('remote iOS Safari extension can check and submit with valid session token', async () => {
+  const started = startPexelsPickSession({ projectId: 'proj_mobile', rowIdx: 5 });
+
+  const activeRes = makeRes();
+  await handlePexelsExtensionBridge(
+    makeReq('GET', `/api/pexels-pick/active?token=${started.token}`, undefined, '203.0.113.42'),
+    activeRes,
+    new URL(`https://whyvideo.deonnywu.com/api/pexels-pick/active?token=${started.token}`),
+    '/api/pexels-pick/active'
+  );
+  assert.equal(activeRes.statusCode, 200);
+  const activeData = JSON.parse(activeRes.body);
+  assert.equal(activeData.active, true);
+  assert.equal(activeData.token, started.token);
+  assert.equal(activeData.rowIdx, 5);
+
+  const optionsRes = makeRes();
+  await handlePexelsExtensionBridge(
+    makeReq('OPTIONS', '/api/pexels-pick/submit', undefined, '203.0.113.42'),
+    optionsRes,
+    new URL('https://whyvideo.deonnywu.com/api/pexels-pick/submit'),
+    '/api/pexels-pick/submit'
+  );
+  assert.equal(optionsRes.statusCode, 204);
+
+  const submitRes = makeRes();
+  await handlePexelsExtensionBridge(
+    makeReq('POST', '/api/pexels-pick/submit', {
+      token: started.token,
+      url: 'https://www.youtube.com/watch?v=abc123',
+      pageUrl: 'https://www.youtube.com/watch?v=abc123',
+      currentTimeSec: 42.5,
+    }, '203.0.113.42'),
+    submitRes,
+    new URL('https://whyvideo.deonnywu.com/api/pexels-pick/submit'),
+    '/api/pexels-pick/submit'
+  );
+  assert.equal(submitRes.statusCode, 200);
+  const status = getPexelsPickStatus(started.token, true);
+  assert.equal(status.extensionConnected, true);
+  assert.equal(status.picked.url, 'https://www.youtube.com/watch?v=abc123');
+  assert.equal(status.picked.currentTimeSec, 42.5);
+});

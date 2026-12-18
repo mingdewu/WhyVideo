@@ -14,7 +14,8 @@
     "studio": "remotion studio packages/video-template/src/index.ts",
     "preview": "remotion studio packages/video-template/src/index.ts",
     "render:preview": "node packages/qc-tools/render-project.mjs --preview",
-    "render:final": "node packages/qc-tools/render-project.mjs"
+    "render:final": "node packages/qc-tools/render-project.mjs",
+    "safari:sync": "xcrun safari-web-extension-converter packages/pexels-picker-extension --project-location packages/ios-safari-extension --app-name \"WhyVideo Picker\" --bundle-identifier com.deonnywu.whyvideo.picker --swift --copy-resources --no-open --no-prompt --force"
   },
   "dependencies": {
     "@remotion/cli": "^4.0.242",

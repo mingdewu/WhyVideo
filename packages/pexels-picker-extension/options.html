@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WhyVideo 素材选片助手设置</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      background: #f5f6f8;
+      color: #111827;
+      margin: 0;
+      padding: 20px;
+    }
+    .card {
+      max-width: 480px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 14px;
+      padding: 20px;
+    }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    p { font-size: 13px; color: #4b5563; line-height: 1.5; margin: 0 0 16px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    input {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    button {
+      margin-top: 14px;
+      width: 100%;
+      padding: 10px 14px;
+      border: 0;
+      border-radius: 8px;
+      background: #059669;
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #status { margin-top: 10px; font-size: 13px; color: #047857; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>WhyVideo 素材选片助手</h1>
+    <p>通常无需手动修改：从工作台点击选片时会自动携带当前站点地址。此处仅用于设置默认回填服务器。</p>
+    <form id="settingsForm">
+      <label for="studioOrigin">默认 WhyVideo 工作台地址</label>
+      <input id="studioOrigin" type="url" placeholder="https://whyvideo.deonnywu.com" required>
+      <button type="submit">保存设置</button>
+      <div id="status" role="status"></div>
+    </form>
+  </div>
+  <script src="options.js"></script>
+</body>
+</html>

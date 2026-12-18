@@ -45,6 +45,46 @@ export function renderMainHtml(curProjectId = defaultProjectId, user = null) {
   return html;
 }
 
+/** Serve public PWA manifest, icons, and service worker before auth so iOS Home Screen installs cleanly. */
+export function servePwaPublicAsset(req, res, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  const pwaDir = path.join(studioPublicDir, 'pwa');
+  const directMap = {
+    '/manifest.webmanifest': { file: path.join(pwaDir, 'manifest.webmanifest'), type: 'application/manifest+json; charset=utf-8', cache: 'no-cache' },
+    '/sw.js': { file: path.join(pwaDir, 'sw.js'), type: 'text/javascript; charset=utf-8', cache: 'no-cache', sw: true },
+    '/apple-touch-icon.png': { file: path.join(pwaDir, 'apple-touch-icon.png'), type: 'image/png', cache: 'public, max-age=86400' },
+    '/apple-touch-icon-precomposed.png': { file: path.join(pwaDir, 'apple-touch-icon.png'), type: 'image/png', cache: 'public, max-age=86400' },
+    '/favicon.ico': { file: path.join(pwaDir, 'icon-192.png'), type: 'image/png', cache: 'public, max-age=86400' },
+  };
+  let target = directMap[pathname];
+  if (!target && pathname.startsWith('/studio/pwa/')) {
+    let relPath = '';
+    try { relPath = decodeURIComponent(pathname.slice('/studio/pwa/'.length)); } catch { return false; }
+    const filePath = path.resolve(pwaDir, relPath);
+    if (filePath.startsWith(pwaDir + path.sep) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      const ext = path.extname(filePath).toLowerCase();
+      target = {
+        file: filePath,
+        type: MIME_TYPES[ext] || 'application/octet-stream',
+        cache: ext === '.png' || ext === '.svg' ? 'public, max-age=86400' : 'no-cache',
+      };
+    }
+  }
+  if (!target || !fs.existsSync(target.file)) return false;
+  const headers = {
+    'Content-Type': target.type,
+    'Cache-Control': target.cache,
+  };
+  if (target.sw) headers['Service-Worker-Allowed'] = '/';
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') {
+    res.end();
+  } else {
+    fs.createReadStream(target.file).pipe(res);
+  }
+  return true;
+}
+
 /** Serve static frontend assets under `/studio/`. */
 export function serveStudioAsset(pathname, res) {
   let relPath = '';

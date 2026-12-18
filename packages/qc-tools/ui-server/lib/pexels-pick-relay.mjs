@@ -50,10 +50,19 @@ export function getPexelsPickStatus(token, consume = false) {
   };
 }
 
+function corsHeaders() {
+  return {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+  };
+}
+
 function sendJson(res, status, payload) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...corsHeaders(),
   });
   res.end(JSON.stringify(payload));
 }
@@ -62,14 +71,21 @@ export async function handlePexelsExtensionBridge(req, res, url, pathname) {
   if (pathname !== '/api/pexels-pick/active' && pathname !== '/api/pexels-pick/submit') {
     return false;
   }
-  if (!isLoopbackAddress(req.socket?.remoteAddress)) {
-    sendJson(res, 403, { ok: false, error: '仅允许本机浏览器扩展访问' });
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, corsHeaders());
+    res.end();
     return true;
   }
 
   if (req.method === 'GET' && pathname === '/api/pexels-pick/active') {
-    const session = getLiveSession();
-    if (!session) {
+    const queryToken = String(url?.searchParams?.get('token') || '').trim();
+    if (!queryToken && !isLoopbackAddress(req.socket?.remoteAddress)) {
+      sendJson(res, 403, { ok: false, error: '仅允许本机浏览器扩展无令牌访问' });
+      return true;
+    }
+    const session = queryToken ? getLiveSession(queryToken) : getLiveSession();
+    if (!session || (queryToken && session.token !== queryToken)) {
       sendJson(res, 200, { ok: true, active: false });
       return true;
     }
@@ -91,8 +107,9 @@ export async function handlePexelsExtensionBridge(req, res, url, pathname) {
       sendJson(res, 400, { ok: false, error: '请求体格式无效' });
       return true;
     }
-    const session = getLiveSession(body.token);
-    if (!session || !body.token || String(body.token) !== session.token) {
+    const token = String(body.token || '').trim();
+    const session = getLiveSession(token);
+    if (!session || !token || token !== session.token) {
       sendJson(res, 404, { ok: false, error: '选片会话已过期或不存在' });
       return true;
     }

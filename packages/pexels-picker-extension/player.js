@@ -1,13 +1,13 @@
 (() => {
   if (globalThis.whyVideoPlayerInstalled || !document.body) return;
   globalThis.whyVideoPlayerInstalled = true;
-  const google = location.hostname === 'www.google.com';
+  const google = location.hostname === 'www.google.com' || location.hostname === 'm.google.com';
   const host = document.createElement('div');
-  host.style.cssText = 'all:initial!important;position:fixed!important;right:18px!important;top:72px!important;z-index:2147483647!important';
-  const root = host.attachShadow({mode:'open'});
+  host.style.cssText = 'all:initial!important;position:fixed!important;right:14px!important;top:max(72px, calc(env(safe-area-inset-top) + 12px))!important;z-index:2147483647!important';
+  const root = host.attachShadow({ mode: 'open' });
   const button = document.createElement('button');
   button.type = 'button';
-  button.style.cssText = 'background:#186b48;color:white;border:1px solid #ffffff66;border-radius:9px;padding:10px 14px;cursor:pointer;font:600 14px/1.4 sans-serif;box-shadow:0 2px 10px #0004';
+  button.style.cssText = 'background:#186b48;color:white;border:1px solid #ffffff66;border-radius:10px;padding:10px 14px;min-height:40px;cursor:pointer;touch-action:manipulation;font:600 14px/1.4 -apple-system,sans-serif;box-shadow:0 4px 14px #0005';
   root.append(button);
   let busy = false;
 
@@ -32,7 +32,13 @@
     button.textContent = '正在回填…';
     try {
       const url = google ? globalThis.whyVideoPreviewUrl : location.href;
-      if (await chrome.runtime.sendMessage({type:'PICK_PLAYER', url})) return;
+      if (await chrome.runtime.sendMessage({ type: 'PICK_PLAYER', url })) {
+        button.textContent = '✅ 已回填！请切回 WhyVideo';
+        button.style.background = '#047857';
+        clearInterval(timer);
+        document.removeEventListener('fullscreenchange', refresh);
+        return;
+      }
     } catch {}
     button.textContent = '回填失败，请从分镜重新打开';
     clearInterval(timer);

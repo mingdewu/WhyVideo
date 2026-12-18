@@ -18,7 +18,7 @@ import {
 import { handleEditRoutes, protectProjectWrite } from './ui-server/lib/edit-service.mjs';
 import { readSharedServices, withSharedServices, setSharedRuntimeUser, setSharedProjectOwner } from './ui-server/lib/shared-services.mjs';
 import { handleSharedServiceRoutes } from './ui-server/routes/shared-service-routes.mjs';
-import { renderMainHtml, serveStudioAsset, serveProjectMedia } from './ui-server/lib/static-assets.mjs';
+import { renderMainHtml, servePwaPublicAsset, serveStudioAsset, serveProjectMedia } from './ui-server/lib/static-assets.mjs';
 import {
   GLOBAL_ROUTES,
   isYoutubeRoute,
@@ -45,6 +45,7 @@ async function handleRequest(req, res) {
   const pathname = url.pathname;
 
   try {
+    if (servePwaPublicAsset(req, res, pathname)) return;
     if (await handlePexelsExtensionBridge(req, res, url, pathname)) return;
     if (await handleAuth(req, res, pathname)) return;
     setSharedRuntimeUser(req.user);

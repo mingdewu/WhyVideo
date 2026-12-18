@@ -1,8 +1,14 @@
 {
   "manifest_version": 3,
   "name": "WhyVideo 素材选片助手",
-  "version": "1.3.0",
-  "description": "在 WhyVideo 的 Pexels 和 Google 视频选片窗口中选择素材，回填视频链接和播放位置。",
+  "version": "2.0.0",
+  "description": "在 WhyVideo 的 Pexels 和 Google 视频选片窗口中选择素材，支持桌面 Chrome 与 iPhone Safari 回填视频链接和播放位置。",
+  "icons": {
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png",
+    "256": "icons/icon-256.png"
+  },
   "host_permissions": [
     "https://*/*",
     "http://*/*"
@@ -22,7 +28,8 @@
     },
     {
       "matches": [
-        "https://www.google.com/search*"
+        "https://www.google.com/search*",
+        "https://m.google.com/search*"
       ],
       "js": [
         "google.js"
@@ -36,7 +43,16 @@
     "webNavigation"
   ],
   "action": {
-    "default_title": "将当前视频页面选入分镜"
+    "default_title": "将当前视频页面选入分镜",
+    "default_icon": {
+      "48": "icons/icon-48.png",
+      "96": "icons/icon-96.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
   },
   "commands": {
     "_execute_action": {

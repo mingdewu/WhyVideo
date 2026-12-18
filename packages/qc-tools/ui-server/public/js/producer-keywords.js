@@ -241,6 +241,12 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
         clearInterval(window._pexelsPickPollTimer);
         window._pexelsPickPollTimer = null;
       }
+      if (window._pexelsPickResumeHandler) {
+        document.removeEventListener('visibilitychange', window._pexelsPickResumeHandler);
+        window.removeEventListener('focus', window._pexelsPickResumeHandler);
+        window.removeEventListener('pageshow', window._pexelsPickResumeHandler);
+        window._pexelsPickResumeHandler = null;
+      }
     }
 
     function openPexelsPickerForRow(idx, google = false) {
@@ -256,11 +262,13 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
         return;
       }
       const pexelsUrl = `https://www.pexels.com/search/videos/?q=${encodeURIComponent(kw)}&orientation=landscape#whyvideo_row=${idx}`;
+      const isIOS = typeof navigator !== 'undefined' && (/iPad|iPhone|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+      const isSafari = typeof navigator !== 'undefined' && /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
       const width = 1040;
       const height = 760;
       const left = Math.max(40, Math.round(((window.screen && window.screen.availWidth) || 1440) - width - 40));
       const top = Math.max(40, Math.round((((window.screen && window.screen.availHeight) || 900) - height) / 2));
-      const features = `popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`;
+      const features = isIOS ? '' : `popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`;
       if (typeof window !== 'undefined') {
         stopPexelsPickPoller();
         try {
@@ -268,18 +276,19 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
             window._pexelsPickerWin.close();
           }
         } catch (e) {}
-        const popup = window.open('about:blank', 'whyvideo_pexels_picker', features);
+        const popup = window.open('about:blank', isIOS ? '_blank' : 'whyvideo_pexels_picker', features);
         if (!popup) {
-          showToast('⚠️ 浏览器拦截了小窗口弹出，请允许 localhost 弹窗后重试');
+          showToast('⚠️ 浏览器拦截了窗口弹出，请在浏览器设置中允许本站点弹窗后重试');
           return;
         }
         window._pexelsPickerWin = popup;
         window._pexelsPickerRowIdx = idx;
         try { popup.focus(); } catch (e) {}
-        showToast(`🎬 正在打开素材搜索（${kw}），点击视频卡片「🎯 选入分镜」将自动回填链接并退出`);
+        showToast(`🎬 正在打开素材搜索（${kw}），点击视频卡片「🎯 选入分镜」将自动回填链接`);
 
         const project = activeProjectId;
         const startedAt = Date.now();
+        const originParam = '&whyvideo_origin=' + encodeURIComponent(window.location.origin);
         fetch('/api/pexels-pick/start?project=' + encodeURIComponent(activeProjectId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -291,15 +300,18 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
             const pickToken = startData.token;
             if (popup !== window._pexelsPickerWin || project !== activeProjectId) return;
             popup.location.href = google
-              ? 'https://www.google.com/search?tbm=vid&q=' + encodeURIComponent(kw) + '#whyvideo_pick=' + pickToken
-              : pexelsUrl + '&whyvideo_pick=' + pickToken;
+              ? 'https://www.google.com/search?tbm=vid&q=' + encodeURIComponent(kw) + '#whyvideo_pick=' + pickToken + originParam
+              : pexelsUrl + '&whyvideo_pick=' + pickToken + originParam;
             let ticks = 0;
-            window._pexelsPickPollTimer = setInterval(async () => {
-              ticks++;
+            let polling = false;
+            const pollOnce = async () => {
+              if (polling) return;
               if (Date.now() - startedAt > 10 * 60 * 1000) {
                 stopPexelsPickPoller();
                 return;
               }
+              polling = true;
+              ticks++;
               try {
                 const stRes = await fetch('/api/pexels-pick/status?token=' + encodeURIComponent(pickToken) + '&consume=1');
                 const stData = await stRes.json();
@@ -311,12 +323,23 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
                 }
                 if (!google && ticks === 9 && stData && !stData.extensionConnected && !window._pexelsExtWarned) {
                   window._pexelsExtWarned = true;
-                  showToast('💡 未检测到「WhyVideo Pexels 选片助手」扩展：请在 chrome://extensions 开启开发者模式并加载 packages/pexels-picker-extension，即可一键选入 1080p 并自动关窗');
+                  showToast(isIOS || isSafari
+                    ? '💡 未检测到「WhyVideo 素材选片助手」Safari 扩展：请在「设置 → Safari → 扩展」中开启并允许访问网页'
+                    : '💡 未检测到「WhyVideo Pexels 选片助手」扩展：请在 chrome://extensions 开启开发者模式并加载 packages/pexels-picker-extension，即可一键选入 1080p 并自动关窗');
                 }
-              } catch (e) {}
-            }, 400);
+              } catch (e) {} finally {
+                polling = false;
+              }
+            };
+            window._pexelsPickPollTimer = setInterval(pollOnce, 400);
+            window._pexelsPickResumeHandler = () => {
+              if (!document.hidden) pollOnce();
+            };
+            document.addEventListener('visibilitychange', window._pexelsPickResumeHandler);
+            window.addEventListener('focus', window._pexelsPickResumeHandler);
+            window.addEventListener('pageshow', window._pexelsPickResumeHandler);
           })
-          .catch(() => { popup.close(); showToast('无法启动选片，请重试'); });
+          .catch(() => { try { popup.close(); } catch (e) {} showToast('无法启动选片，请重试'); });
       }
     }
 

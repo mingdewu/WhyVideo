@@ -85,7 +85,21 @@
       --tone-accent-border-rgb: 209 213 219;
     }
 
-    body { background-color: var(--bg-canvas); color: var(--text-primary); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+    body {
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      padding-top: max(0.75rem, env(safe-area-inset-top));
+      padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+      padding-left: max(0.75rem, env(safe-area-inset-left));
+      padding-right: max(0.75rem, env(safe-area-inset-right));
+      -webkit-tap-highlight-color: transparent;
+    }
+    @media (display-mode: standalone) {
+      body {
+        overscroll-behavior-y: none;
+      }
+    }
     .card { background-color: var(--bg-surface); border: 1px solid var(--border-default); box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04); }
     .db-table th { background-color: var(--bg-subtle); color: var(--text-secondary); border-bottom: 2px solid var(--border-strong); border-right: 1px solid var(--border-default); position: sticky; top: 0; z-index: 10; }
     .db-table td { border-bottom: 1px solid var(--border-default); border-right: 1px solid var(--border-default); vertical-align: top; }
