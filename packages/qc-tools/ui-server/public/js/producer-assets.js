@@ -36,7 +36,10 @@ function onFileDragOver(e, idx) {
         input.value = candidate;
         input.dispatchEvent(new Event('input', { bubbles: true }));
         input.focus();
-        showToast('链接已填入当前镜头，请选择下载方式');
+        if (typeof closePexelsPickerWindow === 'function') {
+          closePexelsPickerWindow();
+        }
+        showToast('链接已填入当前镜头，请点击「前几秒」或「从该秒下载」');
       } catch {
         showToast('请拖入视频链接或本地视频、图片文件');
       }
@@ -337,8 +340,8 @@ function onFileDragOver(e, idx) {
         const input = document.getElementById('prompt_input_' + idx);
         if (input) {
           input.value = generated;
-          input.classList.add('ring-2', 'ring-purple-400');
-          setTimeout(() => input.classList.remove('ring-2', 'ring-purple-400'), 1000);
+          input.classList.add('ring-2', 'ring-line-strong');
+          setTimeout(() => input.classList.remove('ring-2', 'ring-line-strong'), 1000);
         }
         showToast('✨ [' + (data.usedModel || 'AI智能提炼') + '] 提示词已更新！');
       } catch (err) {
@@ -436,7 +439,7 @@ function onFileDragOver(e, idx) {
 
     const activeUrlDownloads = new Set();
 
-    async function downloadUrlForRow(idx, mode = 'default') {
+    async function downloadUrlForRow(idx, mode = 'head') {
       const scene = manifestData?.scenes?.[idx];
       if (!scene) return;
       const projectId = activeProjectId;
@@ -444,11 +447,10 @@ function onFileDragOver(e, idx) {
       if (activeUrlDownloads.has(downloadKey)) return;
 
       const inputEl = document.getElementById('urlDownloadInput_' + idx);
-      const downloadBtn = document.getElementById('urlDownloadBtn_' + idx);
       const headBtn = document.getElementById('urlDownloadHeadBtn_' + idx);
       const offsetBtn = document.getElementById('urlDownloadOffsetBtn_' + idx);
-      const btnEl = { default: downloadBtn, head: headBtn, offset: offsetBtn }[mode];
-      const buttons = [downloadBtn, headBtn, offsetBtn].filter(Boolean);
+      const btnEl = ({ head: headBtn, offset: offsetBtn }[mode]) || headBtn || offsetBtn;
+      const buttons = [headBtn, offsetBtn].filter(Boolean);
       const promptEl = document.getElementById('aiIntentInput_' + idx);
       const rawUrl = inputEl ? inputEl.value.trim() : '';
       const rawPrompt = mode === 'default' ? promptEl?.value.trim() || '' : '';
@@ -486,23 +488,24 @@ function onFileDragOver(e, idx) {
       buttons.forEach((button) => { button.disabled = true; });
       if (btnEl) btnEl.textContent = '⏳ 下载中...';
 
-      const jobId = 'dl_' + Date.now() + '_' + idx;
+      const jobId = 'dl_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 6);
       const progWrap = document.getElementById('urlDownloadProgressWrap_' + idx);
       const progBar = document.getElementById('urlDownloadProgressBar_' + idx);
       const progText = document.getElementById('urlDownloadProgressText_' + idx);
       const progPct = document.getElementById('urlDownloadProgressPct_' + idx);
       const setProgUi = (pct, msg) => {
         const safePct = Math.max(0, Math.min(100, Math.round(pct || 0)));
-        if (progWrap) progWrap.classList.remove('hidden');
+        if (progWrap) progWrap.classList.remove('invisible');
         if (progBar) progBar.style.width = safePct + '%';
         if (progPct) progPct.textContent = safePct + '%';
         if (progText && msg) progText.textContent = msg;
       };
-      setProgUi(0, '准备连接本机哼哼猫客户端...');
+      const isDirectMp4 = /videos\.pexels\.com|\.(mp4|mov|webm|m4v)(\?|$)/i.test(rawUrl);
+      setProgUi(0, isDirectMp4 ? '准备直连截取 1080p 片段...' : '准备连接本机哼哼猫客户端...');
 
       const pollTimer = setInterval(async () => {
         try {
-          const pr = await fetch('/api/download-progress?jobId=' + encodeURIComponent(jobId));
+          const pr = await fetch('/api/download-progress?project=' + encodeURIComponent(projectId) + '&jobId=' + encodeURIComponent(jobId));
           const pj = await pr.json();
           if (pj && pj.ok && typeof pj.percent === 'number') {
             setProgUi(pj.percent, pj.text || '下载处理中...');
@@ -536,28 +539,62 @@ function onFileDragOver(e, idx) {
         if (data.ok) {
           setProgUi(100, '下载并绑定完成！');
           if (window._pendingDownloadUrls) delete window._pendingDownloadUrls[idx];
-          manifestData = data.manifest;
-          assetIndexData = data.assetIndex;
-          const isCurrentRow = () => activeProjectId === projectId && manifestData?.scenes?.[idx]?.scene_id === scene.scene_id;
-          setTimeout(() => {
-            if (isCurrentRow()) rerenderSceneRow(idx);
-          }, 350);
-          showToast(data.message || '✅ 网络视频片段已下载到本工程 assets 目录并绑定至当前分镜！');
-          setTimeout(() => {
-            if (!isCurrentRow()) return;
-            const inp = document.getElementById('aiIntentInput_' + idx);
+          const liveIdx = Array.isArray(manifestData?.scenes)
+            ? manifestData.scenes.findIndex((s) => s.scene_id === scene.scene_id)
+            : -1;
+          const updatedScene = (data.manifest?.scenes || []).find((s) => s.scene_id === scene.scene_id);
+          if (liveIdx >= 0 && updatedScene) {
+            manifestData.scenes[liveIdx] = updatedScene;
+          } else if (data.manifest) {
+            manifestData = data.manifest;
+          }
+          if (Array.isArray(data.assetIndex?.assets)) {
+            if (!assetIndexData || !Array.isArray(assetIndexData.assets)) {
+              assetIndexData = data.assetIndex;
+            } else {
+              const byId = new Map(assetIndexData.assets.map((a) => [a.asset_id, a]));
+              for (const a of data.assetIndex.assets) {
+                byId.set(a.asset_id, a);
+              }
+              assetIndexData.assets = Array.from(byId.values());
+            }
+          }
+          const targetIdx = liveIdx >= 0 ? liveIdx : idx;
+          const isCurrentRow = () => activeProjectId === projectId && manifestData?.scenes?.[targetIdx]?.scene_id === scene.scene_id;
+          if (isCurrentRow()) {
+            const freshRow = buildSceneRow(manifestData.scenes[targetIdx], targetIdx);
+            const newDropzone = freshRow.querySelector('#dropzone_' + targetIdx);
+            const oldDropzone = document.getElementById('dropzone_' + targetIdx);
+            if (newDropzone && oldDropzone) {
+              oldDropzone.replaceWith(newDropzone);
+              if (typeof observeLazySceneVideos === 'function') observeLazySceneVideos(newDropzone);
+              updateCounters();
+            } else {
+              rerenderSceneRow(targetIdx);
+            }
+            const urlInp = document.getElementById('urlDownloadInput_' + targetIdx);
+            if (urlInp) urlInp.value = '';
+            const pickedMetaEl = document.getElementById('urlPickedMeta_' + targetIdx);
+            if (pickedMetaEl) {
+              pickedMetaEl.textContent = '';
+              pickedMetaEl.classList.add('hidden');
+            }
+            const inp = document.getElementById('aiIntentInput_' + targetIdx);
             if (inp) {
               inp.value = '';
-              inp.focus();
               inp.placeholder = '✅ 短视频已就绪！现在可输入口令对此片段加字幕/艺术字、调色或运镜...';
             }
-          }, 500);
+          }
+          setTimeout(() => {
+            if (progWrap) progWrap.classList.add('invisible');
+          }, 800);
+          showToast(data.message || '✅ 网络视频片段已下载到本工程 assets 目录并绑定至当前分镜！');
         } else {
-          if (progWrap) progWrap.classList.add('hidden');
+          if (progWrap) progWrap.classList.add('invisible');
           alert(data.error || '链接解析下载失败');
         }
       } catch (err) {
-        if (progWrap) progWrap.classList.add('hidden');
+        if (progWrap) progWrap.classList.add('invisible');
         alert('请求失败: ' + err.message);
       } finally {
         clearInterval(pollTimer);
@@ -688,34 +725,114 @@ function onFileDragOver(e, idx) {
     }
 
     async function saveAll() {
-      const globalPrompt = document.getElementById('globalPromptInput').value;
-      const res = await fetch('/api/workflow-save?project=' + activeProjectId, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectId: activeProjectId,
-          manifest: manifestData,
-          promptConfig: {
-            selected_visual_model: visualConfig.videoModel,
-            global_ai_visual_prompt: globalPrompt,
-            updated_at: new Date().toISOString(),
-          },
-        }),
-      });
-      const data = await res.json();
-      if (data.ok) {
-        manifestData = data.manifest;
-        if (data.timingSummary) {
-          window.timingSummaryData = data.timingSummary;
-          renderTimingSummaryBadge(data.timingSummary);
-        }
-        renderTable();
-        showToast('✅ 已保存镜头表格，并同步至 Remotion 视频引擎！');
-        showCompletionModal({
-          icon: '💾',
-          title: '保存并同步已完成',
-          message: '镜头表格修改已保存，并已同步至 Remotion 视频引擎！',
-          detail: '当前共 ' + (manifestData?.scenes?.length || 0) + ' 个镜头。',
+      const studioWin = window.open('about:blank', 'whyvideo_remotion_studio');
+      if (studioWin && !studioWin.closed) {
+        try {
+          studioWin.document.title = '正在同步并打开 视频预览...';
+          studioWin.document.body.innerHTML =
+            '<div style="font-family:sans-serif;background:#F5F6F8;color:#111827;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;font-size:18px;">💾 正在保存并同步工程「' +
+            escapeHtml(activeProjectId) +
+            '」到 视频预览，请稍候...</div>';
+        } catch (e) {}
+      }
+      showToast('💾 正在保存并同步至 视频预览...');
+
+      try {
+        const globalPrompt = document.getElementById('globalPromptInput').value;
+        const res = await fetch('/api/workflow-save?project=' + activeProjectId, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId: activeProjectId,
+            manifest: manifestData,
+            promptConfig: {
+              selected_visual_model: visualConfig.videoModel,
+              global_ai_visual_prompt: globalPrompt,
+              updated_at: new Date().toISOString(),
+            },
+          }),
         });
+        const data = await res.json();
+        if (data.ok) {
+          manifestData = data.manifest;
+          if (data.timingSummary) {
+            window.timingSummaryData = data.timingSummary;
+            renderTimingSummaryBadge(data.timingSummary);
+          }
+          renderTable();
+          const studioUrl = (data.remotionStudio && data.remotionStudio.url) || ('/?preview=' + encodeURIComponent(activeProjectId));
+          if (data.remotionStudio && data.remotionStudio.ok) {
+            if (studioWin && !studioWin.closed) {
+              studioWin.location.href = studioUrl;
+            } else {
+              window.open(studioUrl, 'whyvideo_remotion_studio');
+            }
+          } else if (studioWin && !studioWin.closed) {
+            studioWin.close();
+          }
+
+          showToast('✅ 已保存镜头表格，并同步至 Remotion 视频引擎！');
+          showCompletionModal({
+            icon: '💾',
+            title: '保存并同步已完成',
+            message: '镜头表格修改已保存，并已同步至 Remotion 视频引擎！',
+            detail:
+              '已同步工程：' +
+              activeProjectId +
+              '（共 ' +
+              (manifestData?.scenes?.length || 0) +
+              ' 个镜头）。' +
+              (data.remotionStudio?.ok
+                ? '\n视频预览 已自动切换到当前工程。'
+                : data.remotionStudio?.error
+                ? '\nRemotion 自动切换提示：' + data.remotionStudio.error
+                : ''),
+            actionText: '🎬 打开 视频预览 ↗',
+            actionUrl: studioUrl,
+          });
+        } else {
+          if (studioWin && !studioWin.closed) studioWin.close();
+          showToast('❌ 保存失败: ' + (data.error || '未知错误'));
+        }
+      } catch (err) {
+        if (studioWin && !studioWin.closed) studioWin.close();
+        showToast('❌ 保存并同步失败: ' + err.message);
+      }
+    }
+
+    async function openRemotionStudioForCurrentProject() {
+      const win = window.open('about:blank', 'whyvideo_remotion_studio');
+      if (win && !win.closed) {
+        try {
+          win.document.title = '正在切换 视频预览...';
+          win.document.body.innerHTML =
+            '<div style="font-family:sans-serif;background:#F5F6F8;color:#111827;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;font-size:18px;">🎬 正在将 视频预览 切换到工程「' +
+            escapeHtml(activeProjectId) +
+            '」，请稍候...</div>';
+        } catch (e) {}
+      }
+      showToast('🎬 正在切换 视频预览 到当前工程...');
+      try {
+        const res = await fetch('/api/remotion-studio/open?project=' + encodeURIComponent(activeProjectId), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ projectId: activeProjectId }),
+        });
+        const data = await res.json();
+        const studioUrl = data.url || ('/?preview=' + encodeURIComponent(activeProjectId));
+        if (data.ok) {
+          if (win && !win.closed) {
+            win.location.href = studioUrl;
+          } else {
+            window.open(studioUrl, 'whyvideo_remotion_studio');
+          }
+          showToast('✅ 视频预览 已切换到 ' + activeProjectId);
+        } else {
+          if (win && !win.closed) win.close();
+          showToast('❌ 打开 Remotion 失败: ' + (data.error || '未知错误'));
+        }
+      } catch (err) {
+        if (win && !win.closed) win.close();
+        showToast('❌ 打开 Remotion 失败: ' + err.message);
       }
     }

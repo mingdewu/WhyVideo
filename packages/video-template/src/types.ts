@@ -13,6 +13,8 @@ export interface ApprovedAssetProp {
   src: string;
   type: "video" | "image" | "vector";
   resolution: string;
+  natural_width?: number;
+  natural_height?: number;
   duration_seconds: number | null;
   license_status: "approved" | "internal_placeholder";
   crop_mode: string;
@@ -63,6 +65,7 @@ export interface TimelineTrackProp {
   approved_asset: ApprovedAssetProp | null;
   // AI 智能指令驱动的特效与裁剪修饰 (Media & Animation Modifiers)
   media_modifiers?: {
+    fit_mode?: "auto" | "contain" | "cover";
     trim_start_sec?: number;
     trim_end_sec?: number;
     playback_rate?: number;
@@ -151,7 +154,16 @@ export interface BgmTrackProp {
   fade_out_ms: number;
   segments?: BgmSegmentProp[];
   speech_windows?: BgmSpeechWindowProp[];
-  playlist?: {track_id: string; title: string; src: string; start_frame: number; end_frame: number; fade_frames: number}[];
+  playlist?: {
+    track_id: string;
+    title: string;
+    src: string;
+    start_frame: number;
+    end_frame: number;
+    fade_frames: number;
+    trim_start_frame?: number;
+    segment_label?: string;
+  }[];
 }
 
 export interface RenderPropsType {
@@ -191,10 +203,12 @@ export interface RenderPropsType {
     volume: number;
     bgm?: BgmTrackProp | null;
   };
+  burn_in_captions?: boolean;
   caption_track: {
     srt_src: string;
     safe_bottom_margin_px: number;
     max_chars_per_line: number;
+    burn_in_captions?: boolean;
     captions: CaptionItemProp[];
   };
   timeline_tracks: TimelineTrackProp[];

@@ -1,7 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame } from "remotion";
-import { CaptionLayer } from "./CaptionLayer";
 import { TextOverlayLayer } from "./scenes/TextOverlayLayer";
+import { CaptionLayer } from "./CaptionLayer";
 import { ReviewHud } from "./ReviewHud";
 import { BrollScene } from "./scenes/BrollScene";
 import { DataCardScene } from "./scenes/DataCardScene";
@@ -32,15 +32,17 @@ function computeBgmVolume(
 
   const segs = bgm.segments ?? [];
   if (segs.length > 0) {
+    const avgSegDb = segs.reduce((acc, s) => acc + (Number.isFinite(s.target_db) ? s.target_db : baseDb), 0) / segs.length;
+    const masterOffsetDb = baseDb - avgSegDb;
     const transitionFrames = Math.max(1, Math.round(0.6 * safeFps));
     for (let i = 0; i < segs.length; i++) {
       const seg = segs[i];
       if (frame >= seg.start_frame && (frame < seg.end_frame || i === segs.length - 1)) {
-        const curDb = Number.isFinite(seg.target_db) ? seg.target_db : baseDb;
+        const curDb = (Number.isFinite(seg.target_db) ? seg.target_db : baseDb) + masterOffsetDb;
         if (i > 0) {
-          const prevDb = Number.isFinite(segs[i - 1].target_db)
+          const prevDb = (Number.isFinite(segs[i - 1].target_db)
             ? segs[i - 1].target_db
-            : baseDb;
+            : baseDb) + masterOffsetDb;
           const elapsed = frame - seg.start_frame;
           if (elapsed >= 0 && elapsed < transitionFrames) {
             segmentDb = prevDb + ((curDb - prevDb) * elapsed) / transitionFrames;
@@ -50,6 +52,7 @@ function computeBgmVolume(
         } else {
           segmentDb = curDb;
         }
+        segmentDb = Math.min(0, segmentDb);
         break;
       }
     }
@@ -135,6 +138,9 @@ const SceneDispatcher: React.FC<{ track: TimelineTrackProp; isFinalRender?: bool
   const isMissing =
     track.status === "NEEDS_HUMAN_ASSET" ||
     track.render_mode === "placeholder_awaiting_human_asset";
+  const isImageAsset =
+    track.approved_asset?.type === "image" ||
+    /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(track.approved_asset?.src || "");
   const opacity = computeSceneTransitionOpacity(
     frame,
     track.duration_in_frames,
@@ -146,10 +152,10 @@ const SceneDispatcher: React.FC<{ track: TimelineTrackProp; isFinalRender?: bool
       <AbsoluteFill style={{ opacity }}>
         {isMissing ? (
           <MissingAssetScene track={track} />
+        ) : track.visual_type === "photo_motion" || (track.visual_type === "broll_video" && isImageAsset) ? (
+          <PhotoMotionScene track={track} />
         ) : track.visual_type === "broll_video" ? (
           <BrollScene track={track} />
-        ) : track.visual_type === "photo_motion" ? (
-          <PhotoMotionScene track={track} />
         ) : track.visual_type === "kinetic_text" ? (
           <KineticTextScene track={track} />
         ) : track.visual_type === "timeline" ? (
@@ -183,13 +189,18 @@ export const WhyExplainerComposition: React.FC<RenderPropsType & { isFinalRender
       )}
 
       {props.audio_track?.bgm?.enabled && (props.audio_track.bgm.playlist?.length ?? 0) > 0 && props.audio_track.bgm.playlist!.map((clip, index, clips) => (
-        <Sequence key={`${clip.track_id}-${clip.start_frame}`} from={clip.start_frame} durationInFrames={clip.end_frame - clip.start_frame}>
-          <Audio src={staticFile(clip.src)} volume={(f) => {
-            const length = clip.end_frame - clip.start_frame;
-            const fadeIn = index === 0 ? 1 : Math.min(1, f / Math.max(1, clip.fade_frames));
-            const fadeOut = index === clips.length - 1 ? 1 : Math.min(1, Math.max(0, (length - f) / Math.max(1, clip.fade_frames)));
-            return computeBgmVolume(props.audio_track.bgm!, f + clip.start_frame, props.video_config.duration_in_frames, props.video_config.fps) * fadeIn * fadeOut;
-          }} />
+        <Sequence key={`${clip.track_id}-${clip.start_frame}-${index}`} from={clip.start_frame} durationInFrames={clip.end_frame - clip.start_frame}>
+          <Audio
+            src={staticFile(clip.src)}
+            startFrom={Math.max(0, Math.round(clip.trim_start_frame || 0))}
+            loop
+            volume={(f) => {
+              const length = clip.end_frame - clip.start_frame;
+              const fadeIn = index === 0 ? 1 : Math.min(1, f / Math.max(1, clip.fade_frames));
+              const fadeOut = index === clips.length - 1 ? 1 : Math.min(1, Math.max(0, (length - f) / Math.max(1, clip.fade_frames)));
+              return computeBgmVolume(props.audio_track.bgm!, f + clip.start_frame, props.video_config.duration_in_frames, props.video_config.fps) * fadeIn * fadeOut;
+            }}
+          />
         </Sequence>
       ))}
       {props.audio_track?.bgm?.enabled && !props.audio_track.bgm.playlist?.length && props.audio_track.bgm.src && (
@@ -217,11 +228,12 @@ export const WhyExplainerComposition: React.FC<RenderPropsType & { isFinalRender
           <SceneDispatcher track={track} isFinalRender={props.isFinalRender} />
         </Sequence>
       ))}
-
-      <CaptionLayer
-        captions={props.caption_track.captions}
-        safeBottomMarginPx={props.caption_track.safe_bottom_margin_px}
-      />
+      {Boolean(props.burn_in_captions ?? props.caption_track?.burn_in_captions) && (
+        <CaptionLayer
+          captions={props.caption_track?.captions || []}
+          safeBottomMarginPx={props.caption_track?.safe_bottom_margin_px ?? 96}
+        />
+      )}
     </AbsoluteFill>
   );
 };

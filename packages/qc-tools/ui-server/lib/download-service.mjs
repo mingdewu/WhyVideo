@@ -1,14 +1,98 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { getPaths } from './config.mjs';
 import { syncTableToManifest, recompileProject } from './project-store.mjs';
 import { parseTimeRangeFromText, formatSecToMMSS, formatSecToFileTag } from './scene-compiler.mjs';
 import { syncLocalProjectAssets, registerProjectAsset } from './media-gateway.mjs';
+import { readImageDimensions } from '../../image-dimensions.mjs';
+
+export function createDownloadScheduler(maxConcurrency = 3) {
+  const parsed = Math.floor(Number(maxConcurrency));
+  const limit = Number.isFinite(parsed) && parsed >= 1 ? parsed : 3;
+  let active = 0;
+  const queue = [];
+
+  const notifyQueue = () => {
+    queue.forEach((waiter, idx) => {
+      if (typeof waiter.onQueueUpdate === 'function') {
+        waiter.onQueueUpdate(idx + 1);
+      }
+    });
+  };
+
+  const makeRelease = () => {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      active = Math.max(0, active - 1);
+      const next = queue.shift();
+      if (next) {
+        active++;
+        notifyQueue();
+        next.resolve(makeRelease());
+      }
+    };
+  };
+
+  return {
+    acquire(onQueueUpdate) {
+      if (active < limit) {
+        active++;
+        return Promise.resolve(makeRelease());
+      }
+      return new Promise((resolve) => {
+        const position = queue.length + 1;
+        queue.push({ resolve, onQueueUpdate });
+        if (typeof onQueueUpdate === 'function') {
+          onQueueUpdate(position);
+        }
+      });
+    },
+  };
+}
+
+const projectCommitChains = new Map();
+export function withProjectCommitLock(projectId, fn) {
+  const key = String(projectId || '');
+  const prev = projectCommitChains.get(key) || Promise.resolve();
+  const current = prev.catch(() => {}).then(() => fn());
+  const tail = current.catch(() => {});
+  projectCommitChains.set(key, tail);
+  tail.finally(() => {
+    if (projectCommitChains.get(key) === tail) {
+      projectCommitChains.delete(key);
+    }
+  });
+  return current;
+}
+
+const maxConcurrentDownloads = Math.max(
+  1,
+  Math.floor(Number(process.env.WHYVIDEO_MAX_CONCURRENT_DOWNLOADS || 3)) || 3
+);
+const downloadScheduler = createDownloadScheduler(maxConcurrentDownloads);
 
 const downloadProgressMap = new Map();
-export function getDownloadProgress(jobId) {
- return downloadProgressMap.get(jobId) || { percent: 0, text: '准备中...', done: false, error: null };
+export function getDownloadProgress(jobId, projectId = '') {
+ return downloadProgressMap.get(`${projectId}:${jobId}`) || { percent: 0, text: '准备中...', done: false, error: null };
+}
+
+export function isDirectMediaUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (!['http:', 'https:'].includes(u.protocol)) return false;
+    const host = u.hostname.toLowerCase();
+    if (host === 'videos.pexels.com' || host === 'images.pexels.com') return true;
+    if (host.endsWith('.pexels.com') && (/\/video-files\//i.test(u.pathname) || /\/photos\//i.test(u.pathname))) {
+      return true;
+    }
+    return /\.(mp4|mov|webm|m4v|jpg|jpeg|png|webp)$/i.test(u.pathname);
+  } catch (e) {
+    return false;
+  }
 }
 
 export async function downloadUrlAsset(body, queryProject) {
@@ -18,7 +102,7 @@ export async function downloadUrlAsset(body, queryProject) {
     const curPaths = getPaths(targetProject);
     const updateDlProgress = (percent, text, extra = {}) => {
       if (!jobId) return;
-      downloadProgressMap.set(String(jobId), {
+      downloadProgressMap.set(`${targetProject}:${jobId}`, {
         percent: Math.max(0, Math.min(100, Math.round(percent))),
         text: text || '',
         done: Boolean(extra.done),
@@ -77,7 +161,11 @@ export async function downloadUrlAsset(body, queryProject) {
       return { status: responseStatus, body: { ok: false, error: '请输入有效的网络视频或帖子链接（支持 YouTube、B站、抖音、TikTok、小红书等，请勿仅输入纯文字）' } };
     }
 
+    const directMedia = isDirectMediaUrl(targetUrl);
+
     const resolveMeowloadCli = () => {
+      const envCli = String(process.env.WHYVIDEO_MEOWLOAD_CLI || '').trim();
+      if (envCli && fs.existsSync(envCli)) return envCli;
       const candidates = ['/usr/local/bin/meowload', '/opt/homebrew/bin/meowload'];
       for (const p of candidates) {
         if (fs.existsSync(p)) return p;
@@ -89,7 +177,7 @@ export async function downloadUrlAsset(body, queryProject) {
 
     const meowloadCli = resolveMeowloadCli();
 
-    if (!meowloadCli) {
+    if (!directMedia && !meowloadCli) {
       updateDlProgress(0, '未检测到本机哼哼猫客户端', { done: true, error: '未检测到本机哼哼猫客户端 CLI (meowload)' });
       responseStatus = 400;
       return { status: responseStatus, body: {
@@ -142,6 +230,7 @@ export async function downloadUrlAsset(body, queryProject) {
       let detectedDuration = null;
       let detectedResolution = '1920x1080';
       let detectedHasAudio = false;
+      let detectedImageDims = null;
       let downloadSourceMode = 'desktop_app';
 
       try {
@@ -149,10 +238,22 @@ export async function downloadUrlAsset(body, queryProject) {
         siteName = u.hostname.replace(/^www\./, '').split('.')[0] || 'web';
       } catch (e) {}
 
+      const uniqueTag = crypto.randomUUID().slice(0, 8);
       // 仅使用本机已登录会员的哼哼猫桌面端 CLI，将临时目录放在 public/ 之外，避免 Remotion Studio 监听 public/ 时因删除临时目录触发 ENOENT 崩溃
-      const tmpDir = path.join(path.dirname(curPaths.publicDir), '.tmp_downloads', `meow_tmp_${Date.now()}`);
-      fs.mkdirSync(tmpDir, { recursive: true });
-      updateDlProgress(8, hasClipRange ? `正在连接本机哼哼猫解析直链 (${rangeDisplayTag})...` : '正在连接本机哼哼猫桌面端解析并下载...');
+      const tmpDir = path.join(path.dirname(curPaths.publicDir), '.tmp_downloads', `meow_tmp_${Date.now()}_${uniqueTag}`);
+
+      const releaseDownloadSlot = await downloadScheduler.acquire((ahead) => {
+        updateDlProgress(1, `排队等待下载中（前方 ${ahead} 个任务）...`);
+      });
+
+      try {
+        fs.mkdirSync(tmpDir, { recursive: true });
+        updateDlProgress(
+          8,
+          directMedia
+            ? (hasClipRange ? `准备直连高速截取 1080p 片段 (${rangeDisplayTag})...` : '准备直连下载高清媒体...')
+            : (hasClipRange ? `正在连接本机哼哼猫解析直链 (${rangeDisplayTag})...` : '正在连接本机哼哼猫桌面端解析并下载...')
+        );
 
       const killProcTree = (proc) => {
         if (!proc || !proc.pid) return;
@@ -235,6 +336,9 @@ export async function downloadUrlAsset(body, queryProject) {
         const clipDur = clipRange ? Math.max(0.1, Number((endSec - startSec).toFixed(2))) : 0;
         const pushInput = (url) => {
           args.push('-user_agent', ua, '-headers', headerStr);
+          if (/^https?:\/\//i.test(url)) {
+            args.push('-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '2');
+          }
           if (clipRange) {
             args.push('-ss', String(startSec), '-t', String(clipDur));
           }
@@ -409,8 +513,41 @@ export async function downloadUrlAsset(body, queryProject) {
         let cliRes = null;
         let alreadyTrimmed = false;
 
+        if (directMedia) {
+          const defaultUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+          const isDirectImage = /\.(jpg|jpeg|png|webp)(\?|$)/i.test(targetUrl) || /^https?:\/\/images\.pexels\.com\//i.test(targetUrl);
+          if (isDirectImage) {
+            updateDlProgress(25, '正在直连下载高清图片...');
+            const imgOut = path.join(tmpDir, 'direct_image.jpg');
+            const curlRes = await runAsyncCmd('curl', ['-fsSL', '-A', defaultUa, '-e', 'https://www.pexels.com/', '-o', imgOut, targetUrl], 60000);
+            if (curlRes.status === 0 && fs.existsSync(imgOut) && fs.statSync(imgOut).size > 0) {
+              files = [{ name: 'direct_image.jpg', fullPath: imgOut, stat: fs.statSync(imgOut) }];
+              updateDlProgress(82, '高清图片下载完成，正在校验...');
+            }
+          } else {
+            updateDlProgress(22, hasClipRange ? `正在直连 FFmpeg 截取 ${rangeDisplayTag} (1080p)...` : '正在直连 FFmpeg 下载视频...');
+            const directOut = path.join(tmpDir, 'direct_clip.mp4');
+            const ok = await tryFfmpegDirect({
+              vUrl: targetUrl,
+              aUrl: '',
+              ua: defaultUa,
+              referer: 'https://www.pexels.com/',
+              outPath: directOut,
+              clipRange: hasClipRange,
+            });
+            if (ok && fs.existsSync(directOut) && fs.statSync(directOut).size > 0) {
+              files = [{ name: 'direct_clip.mp4', fullPath: directOut, stat: fs.statSync(directOut) }];
+              alreadyTrimmed = Boolean(hasClipRange);
+              updateDlProgress(82, `1080p 片段 ${rangeDisplayTag || ''} 截取完成，正在校验...`.trim());
+            }
+          }
+          if (files.length === 0 && !meowloadCli) {
+            throw new Error('直连高清媒体截取失败，请检查链接是否有效或重试');
+          }
+        }
+
         // 当指定了截取区间时，优先通过 meowload info 解析直链并用 ffmpeg -ss/-t 远程按段抓取（不下载整片）
-        if (hasClipRange) {
+        if (files.length === 0 && hasClipRange) {
           updateDlProgress(16, `正在远程截取 ${rangeDisplayTag} 片段（不下载整片）...`);
           try {
             const directRes = await tryDirectMediaDownload(true);
@@ -486,7 +623,7 @@ export async function downloadUrlAsset(body, queryProject) {
         postTitle = baseName.slice(0, 60);
 
         folder = isVideo ? 'assets/video' : 'assets/images';
-        const safeFile = `${safeProject}_${seqLabel}${rangeFileTag}_${siteName}_${String(Date.now()).slice(-6)}.${rawExt}`;
+        const safeFile = `${safeProject}_${seqLabel}${rangeFileTag}_${siteName}_${String(Date.now()).slice(-6)}_${uniqueTag}.${rawExt}`;
         relPath = `${folder}/${safeFile}`;
         diskPath = path.join(curPaths.publicDir, relPath);
         fs.mkdirSync(path.dirname(diskPath), { recursive: true });
@@ -521,7 +658,7 @@ export async function downloadUrlAsset(body, queryProject) {
         try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) {}
       }
 
-      // 用 ffprobe 探测本地已落盘短视频真实时长与分辨率
+      // 用 ffprobe 探测本地已落盘短视频真实时长与分辨率，或读取图片真实像素尺寸
       if (isVideo) {
         if (detectedDuration === null) {
           detectedDuration = hasClipRange ? Number((endSec - startSec).toFixed(1)) : 15.0;
@@ -551,81 +688,99 @@ export async function downloadUrlAsset(body, queryProject) {
           );
           detectedHasAudio = audioProbe.status === 0 && String(audioProbe.stdout || '').trim().length > 0;
         } catch (e) {}
-      }
-
-      const assetIndex = fs.existsSync(curPaths.assetIndexPath)
-        ? JSON.parse(fs.readFileSync(curPaths.assetIndexPath, 'utf8'))
-        : { project_id: targetProject, assets: [] };
-      const newAssetId = `${isVideo ? 'AST-VID-' : 'AST-IMG-'}${String(assetIndex.assets.length + 1).padStart(3, '0')}`;
-      const ext = path.extname(relPath).replace(/^\./, '') || (isVideo ? 'mp4' : 'jpg');
-      const cleanTitle = (postTitle || siteName || '素材').replace(/[\r\n]+/g, ' ').slice(0, 22);
-      const displayFileName = `[${targetProject}·${seqLabel}]${hasClipRange ? ` (${rangeDisplayTag})` : ''} ${cleanTitle}.${ext}`;
-
-      const newAsset = {
-        asset_id: newAssetId,
-        path: relPath,
-        file_path: `projects/${targetProject}/public/${relPath}`,
-        file_name: displayFileName,
-        sequence_label: `${targetProject}·${seqLabel}`,
-        clip_range: hasClipRange ? { start_sec: startSec, end_sec: endSec, label: rangeDisplayTag } : null,
-        type: isVideo ? 'video' : 'image',
-        media_type: isVideo ? 'video' : 'image',
-        duration_seconds: detectedDuration,
-        duration_sec: detectedDuration,
-        resolution: detectedResolution,
-        has_audio: isVideo ? detectedHasAudio : false,
-        license_status: 'approved',
-        source_url: targetUrl,
-        tags: [
-          '网络链接下载',
-          hasClipRange ? `片段:${rangeDisplayTag}` : '完整下载',
-          `${targetProject}·${seqLabel}`,
-          siteName,
-          sceneId,
-        ],
-      };
-      registerProjectAsset(curPaths, newAsset);
-      const syncedAssetIndex = syncLocalProjectAssets(targetProject);
-
-      const manifest = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
-      const scene = manifest.scenes.find((s) => s.scene_id === sceneId);
-      if (scene) {
-        scene.source_mode = 'manual_upload';
-        scene.visual_type = isVideo ? 'broll_video' : 'photo_motion';
-        scene.scene_type = scene.visual_type;
-        scene.final_asset_id = newAssetId;
-        scene.status = 'READY_APPROVED';
-        if (isVideo) {
-          const reqSec = Number((scene.duration_ms / 1000).toFixed(1));
-          const playEndSec = detectedDuration ? Math.min(reqSec, detectedDuration) : reqSec;
-          // 本地文件本身已经是截取后的短视频，因此本地播放从 0.0s 开始，作为后续加字幕/动效的基准
-          scene.trim_start_sec = 0.0;
-          scene.trim_end_sec = playEndSec;
-          if (scene.media_modifiers) {
-            delete scene.media_modifiers.trim_start_sec;
-            delete scene.media_modifiers.trim_end_sec;
-          }
-          if (hasClipRange) {
-            scene.downloaded_clip_info = {
-              source_start_sec: startSec,
-              source_end_sec: endSec,
-              label: rangeDisplayTag,
-              local_duration_sec: detectedDuration,
-              sequence_label: `${targetProject}·${seqLabel}`,
-            };
-            delete scene.download_clip_start_sec;
-            delete scene.download_clip_end_sec;
-            scene.trim_prompt = `已截取原片 ${rangeDisplayTag} (本地长 ${detectedDuration}s)`;
-            scene.ai_speech_reply = `✅ 已为你从原视频只截取并下载了 ${rangeDisplayTag} 片段（共 ${detectedDuration}s），命名为「${displayFileName}」并存入本工程专属目录 projects/${targetProject}/public/${folder}/！现在可以在上方口令框针对这段短视频继续加字幕、滤镜或运镜动效。`;
-          } else {
-            scene.downloaded_clip_info = null;
-            scene.trim_prompt = `默认前 ${playEndSec} 秒`;
-          }
+      } else {
+        detectedImageDims = readImageDimensions(diskPath);
+        if (detectedImageDims) {
+          detectedResolution = `${detectedImageDims.width}x${detectedImageDims.height}`;
         }
       }
-      syncTableToManifest(manifest);
-      fs.writeFileSync(curPaths.manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
-      recompileProject(targetProject);
+      } finally {
+        releaseDownloadSlot();
+      }
+
+      const { newAsset, syncedAssetIndex, manifest } = await withProjectCommitLock(targetProject, async () => {
+        const assetIndex = fs.existsSync(curPaths.assetIndexPath)
+          ? JSON.parse(fs.readFileSync(curPaths.assetIndexPath, 'utf8'))
+          : { project_id: targetProject, assets: [] };
+        const prefix = isVideo ? 'AST-VID-' : 'AST-IMG-';
+        const maxSuffix = (assetIndex.assets || []).reduce((max, asset) => {
+          const m = String(asset.asset_id || '').match(new RegExp(`^${prefix}(\\d+)$`));
+          return m ? Math.max(max, Number(m[1])) : max;
+        }, 0);
+        const nextNum = Math.max((assetIndex.assets || []).length + 1, maxSuffix + 1);
+        const newAssetId = `${prefix}${String(nextNum).padStart(3, '0')}`;
+        const ext = path.extname(relPath).replace(/^\./, '') || (isVideo ? 'mp4' : 'jpg');
+        const cleanTitle = (postTitle || siteName || '素材').replace(/[\r\n]+/g, ' ').slice(0, 22);
+        const displayFileName = `[${targetProject}·${seqLabel}]${hasClipRange ? ` (${rangeDisplayTag})` : ''} ${cleanTitle}.${ext}`;
+
+        const commitAsset = {
+          asset_id: newAssetId,
+          path: relPath,
+          file_path: `projects/${targetProject}/public/${relPath}`,
+          file_name: displayFileName,
+          sequence_label: `${targetProject}·${seqLabel}`,
+          clip_range: hasClipRange ? { start_sec: startSec, end_sec: endSec, label: rangeDisplayTag } : null,
+          type: isVideo ? 'video' : 'image',
+          media_type: isVideo ? 'video' : 'image',
+          duration_seconds: detectedDuration,
+          duration_sec: detectedDuration,
+          resolution: detectedResolution,
+          ...(detectedImageDims ? { natural_width: detectedImageDims.width, natural_height: detectedImageDims.height } : {}),
+          has_audio: isVideo ? detectedHasAudio : false,
+          license_status: 'approved',
+          source_url: targetUrl,
+          tags: [
+            '网络链接下载',
+            hasClipRange ? `片段:${rangeDisplayTag}` : '完整下载',
+            `${targetProject}·${seqLabel}`,
+            siteName,
+            sceneId,
+          ],
+        };
+        registerProjectAsset(curPaths, commitAsset);
+        const commitAssetIndex = syncLocalProjectAssets(targetProject);
+
+        const commitManifest = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
+        const scene = commitManifest.scenes.find((s) => s.scene_id === sceneId);
+        if (scene) {
+          scene.source_mode = 'manual_upload';
+          scene.visual_type = isVideo ? 'broll_video' : 'photo_motion';
+          scene.scene_type = scene.visual_type;
+          scene.final_asset_id = newAssetId;
+          scene.status = 'READY_APPROVED';
+          if (isVideo) {
+            const reqSec = Number((scene.duration_ms / 1000).toFixed(1));
+            const playEndSec = detectedDuration ? Math.min(reqSec, detectedDuration) : reqSec;
+            // 本地文件本身已经是截取后的短视频，因此本地播放从 0.0s 开始，作为后续加字幕/动效的基准
+            scene.trim_start_sec = 0.0;
+            scene.trim_end_sec = playEndSec;
+            if (scene.media_modifiers) {
+              delete scene.media_modifiers.trim_start_sec;
+              delete scene.media_modifiers.trim_end_sec;
+            }
+            if (hasClipRange) {
+              scene.downloaded_clip_info = {
+                source_start_sec: startSec,
+                source_end_sec: endSec,
+                label: rangeDisplayTag,
+                local_duration_sec: detectedDuration,
+                sequence_label: `${targetProject}·${seqLabel}`,
+              };
+              delete scene.download_clip_start_sec;
+              delete scene.download_clip_end_sec;
+              scene.trim_prompt = `已截取原片 ${rangeDisplayTag} (本地长 ${detectedDuration}s)`;
+              scene.ai_speech_reply = `✅ 已为你从原视频只截取并下载了 ${rangeDisplayTag} 片段（共 ${detectedDuration}s），命名为「${displayFileName}」并存入本工程专属目录 projects/${targetProject}/public/${folder}/！现在可以在上方口令框针对这段短视频继续加字幕、滤镜或运镜动效。`;
+            } else {
+              scene.downloaded_clip_info = null;
+              scene.trim_prompt = `默认前 ${playEndSec} 秒`;
+            }
+          }
+        }
+        syncTableToManifest(commitManifest);
+        fs.writeFileSync(curPaths.manifestPath, JSON.stringify(commitManifest, null, 2), 'utf8');
+        recompileProject(targetProject);
+        return { newAsset: commitAsset, syncedAssetIndex: commitAssetIndex, manifest: commitManifest };
+      });
       updateDlProgress(100, '下载并绑定完成 (100%)', { done: true });
 
       responseStatus = 200;

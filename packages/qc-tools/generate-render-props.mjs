@@ -1,4 +1,5 @@
 import { continueMediaModifiers } from './media-continuity.mjs';
+import { readImageDimensions } from './image-dimensions.mjs';
 import fs from "node:fs";
 import path from "node:path";
 import { resolveProject } from "./project-paths.mjs";
@@ -17,6 +18,8 @@ const HEIGHT = projectConfig.video_spec?.height ?? 1080;
 const SAFE_BOTTOM_MARGIN_PX =
   projectConfig.video_spec?.safe_bottom_margin_px ?? 96;
 const MAX_CHARS_PER_LINE = projectConfig.video_spec?.max_chars_per_line ?? 22;
+const hasBurnCaptionsFlag = process.argv.includes("--burn-captions");
+const hasNoBurnCaptionsFlag = process.argv.includes("--no-burn-captions");
 
 const ALLOWED_LICENSES = new Set(["approved", "internal_placeholder"]);
 
@@ -29,10 +32,11 @@ const assetIndex = JSON.parse(
 const narrationFile = sceneManifest.audio_file ||
   (["audio/narration.wav", "audio/narration.mp3"].find((candidate) =>
     fs.existsSync(path.join(publicDir, candidate))) || null);
-const srtRaw = fs.readFileSync(
-  path.join(publicDir, sceneManifest.captions_file || "captions/captions.srt"),
-  "utf8"
+const srtPath = path.join(
+  publicDir,
+  sceneManifest.captions_file || "captions/captions.srt"
 );
+const srtRaw = fs.existsSync(srtPath) ? fs.readFileSync(srtPath, "utf8") : "";
 
 const assetMap = new Map();
 for (const asset of assetIndex.assets) {
@@ -46,6 +50,7 @@ function parseSrtTimeToMs(timeStr) {
 }
 
 function parseSrt(srtText) {
+  if (!srtText || !srtText.trim()) return [];
   const blocks = srtText.trim().split(/\n\s*\n/);
   return blocks
     .map((block) => {
@@ -119,11 +124,24 @@ for (const scene of sceneManifest.scenes) {
         ? "approved_media_asset"
         : "internal_placeholder_media_asset";
 
+    const imageDims =
+      assetEntry.type === "image"
+        ? readImageDimensions(path.join(publicDir, assetEntry.path))
+        : null;
+
     resolvedAsset = {
       asset_id: assetEntry.asset_id,
       src: assetEntry.path,
       type: assetEntry.type,
-      resolution: assetEntry.resolution,
+      resolution: imageDims
+        ? `${imageDims.width}x${imageDims.height}`
+        : assetEntry.resolution,
+      ...(imageDims
+        ? {
+            natural_width: imageDims.width,
+            natural_height: imageDims.height,
+          }
+        : {}),
       duration_seconds: assetEntry.duration_seconds,
       license_status: assetEntry.license_status,
       crop_mode: scene.crop_and_usage?.crop_mode || "full_frame_slow_push",
@@ -209,6 +227,27 @@ for (const scene of sceneManifest.scenes) {
     };
   }
 
+  const isImageAsset =
+    resolvedAsset?.type === "image" ||
+    /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(resolvedAsset?.src || "");
+  let effectiveVisualType = scene.visual_type || scene.scene_type;
+  let effectiveSceneType = scene.scene_type || scene.visual_type;
+  if (shouldInheritPrev && prevTrack?.visual_type) {
+    effectiveVisualType = prevTrack.visual_type;
+    effectiveSceneType = prevTrack.scene_type || prevTrack.visual_type;
+  }
+  if (isImageAsset && effectiveVisualType === "broll_video") {
+    effectiveVisualType = "photo_motion";
+    effectiveSceneType = "photo_motion";
+  } else if (
+    resolvedAsset?.type === "video" &&
+    !isImageAsset &&
+    effectiveVisualType === "photo_motion"
+  ) {
+    effectiveVisualType = "broll_video";
+    effectiveSceneType = "broll_video";
+  }
+
   timelineTracks.push({
     scene_id: scene.scene_id,
     chapter_ref: scene.chapter_ref || "section",
@@ -217,8 +256,8 @@ for (const scene of sceneManifest.scenes) {
     end_ms: scene.end_ms,
     from_frame,
     duration_in_frames,
-    visual_type: scene.visual_type || scene.scene_type,
-    scene_type: scene.scene_type || scene.visual_type,
+    visual_type: effectiveVisualType,
+    scene_type: effectiveSceneType,
     status: effectiveStatus,
     render_mode,
     narration_text: scene.narration_text,
@@ -253,6 +292,12 @@ const bgmTrack = compileBgmRenderProp(
   FPS
 );
 
+const burnInCaptions = hasBurnCaptionsFlag
+  ? true
+  : hasNoBurnCaptionsFlag
+    ? false
+    : Boolean(sceneManifest.burn_in_captions ?? projectConfig.video_spec?.burn_in_captions ?? false);
+
 const renderProps = {
   composition_id: "WhyExplainerMVP",
   project_id: sceneManifest.project_id,
@@ -263,6 +308,7 @@ const renderProps = {
   title: sceneManifest.title,
   ready_for_final_render: blockingReasons.length === 0,
   blocking_reasons: blockingReasons,
+  burn_in_captions: burnInCaptions,
   video_config: {
     fps: FPS,
     width: WIDTH,
@@ -298,6 +344,7 @@ const renderProps = {
     srt_src: sceneManifest.captions_file,
     safe_bottom_margin_px: SAFE_BOTTOM_MARGIN_PX,
     max_chars_per_line: MAX_CHARS_PER_LINE,
+    burn_in_captions: burnInCaptions,
     captions,
   },
   timeline_tracks: timelineTracks,

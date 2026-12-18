@@ -1,3 +1,7 @@
+    if (window.STUDIO_CURRENT_USER_ID && localStorage.getItem('whyvideo_current_user') !== window.STUDIO_CURRENT_USER_ID) {
+      localStorage.removeItem('whyvideo_active_project');
+      localStorage.setItem('whyvideo_current_user', window.STUDIO_CURRENT_USER_ID);
+    }
     let activeProjectId = new URLSearchParams(window.location.search).get('project') || localStorage.getItem('whyvideo_active_project') || window.STUDIO_DEFAULT_PROJECT_ID;
     let manifestData = null;
     let assetIndexData = null;
@@ -11,14 +15,33 @@
       videoModel: 'minimax/hailuo-3',
       textModel: 'deepseek/deepseek-chat',
       imageModel: 'black-forest-labs/flux-1-schnell',
-      bgmModel: 'deepseek/deepseek-chat'
+      bgmModel: 'google/gemini-2.5-flash'
     };
+    let sharedServicesPromise;
+    function loadSharedServices() {
+      if (!sharedServicesPromise) sharedServicesPromise = fetch('/api/shared-config').then(response => response.json()).then(config => {
+        visualConfig = { ...visualConfig, ...config, apiKey: config.apiKeyConfigured ? '••••••••' : '' };
+        window._elevenlabsKeyConfigured = Boolean(config.elevenlabsApiKeyConfigured);
+        if (!config.canManage) {
+          for (const id of ['currentApiKeyInput', 'currentTavilyKeyInput', 'currentMeowloadKeyInput', 'currentBaseUrlInput']) {
+            const input = document.getElementById(id);
+            if (input) { input.disabled = true; input.placeholder = '由超级用户配置，登录后即可使用'; }
+          }
+          const save = document.querySelector('#visualModelModal button[onclick="saveVisualModelConfig()"]');
+          if (save) { save.disabled = true; save.textContent = '共享配置由超级用户管理'; }
+        }
+        return config;
+      }).catch(() => ({}));
+      return sharedServicesPromise;
+    }
 
     function showToast(msg) {
       const t = document.getElementById('toast');
+      if (!t) return;
       t.textContent = msg;
       t.classList.remove('hidden');
-      setTimeout(() => t.classList.add('hidden'), 3000);
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => t.classList.add('hidden'), 3000);
     }
 
     function showCompletionModal({
@@ -27,6 +50,8 @@
       detail = '',
       icon = '✅',
       confirmText = '知道了',
+      actionText = '',
+      actionUrl = '',
     } = {}) {
       const modal = document.getElementById('studioCompletionModal');
       if (!modal) {
@@ -39,6 +64,7 @@
       const detailEl = document.getElementById('completionModalDetail');
       const timeEl = document.getElementById('completionModalTime');
       const btnEl = document.getElementById('completionModalConfirmBtn');
+      const actionLinkEl = document.getElementById('completionModalActionLink');
 
       if (iconEl) iconEl.textContent = icon || '✅';
       if (titleEl) titleEl.textContent = title || '已完成';
@@ -52,6 +78,17 @@
         timeEl.textContent = '完成时间：' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
       }
       if (btnEl) btnEl.textContent = confirmText || '知道了';
+      if (actionLinkEl) {
+        const cleanActionText = String(actionText || '').trim();
+        const cleanActionUrl = String(actionUrl || '').trim();
+        if (cleanActionText && cleanActionUrl) {
+          actionLinkEl.textContent = cleanActionText;
+          actionLinkEl.href = cleanActionUrl;
+          actionLinkEl.classList.remove('hidden');
+        } else {
+          actionLinkEl.classList.add('hidden');
+        }
+      }
 
       modal.classList.remove('hidden');
       setTimeout(() => {
@@ -85,8 +122,9 @@
       const isWriter = tab === 'writer';
       const isPublish = tab === 'publish';
       document.getElementById('viewPublishContainer').classList.toggle('hidden', !isPublish);
-      document.getElementById('navTabPublish').classList.toggle('bg-emerald-700', isPublish);
+      document.body.classList.toggle('producer-compact-mode', isProducer);
       document.body.classList.toggle('writer-compact-mode', isWriter);
+      document.body.classList.toggle('publish-compact-mode', isPublish);
       document.getElementById('viewProducerContainer').classList.toggle('hidden', !isProducer);
       document.getElementById('viewWriterContainer').classList.toggle('hidden', !isWriter);
 
@@ -95,14 +133,12 @@
 
       const navP = document.getElementById('navTabProducer');
       const navW = document.getElementById('navTabWriter');
-
-      if (isProducer) {
-        navP.className = 'px-3.5 py-1.5 text-xs font-black rounded-lg transition flex items-center gap-1.5 bg-gradient-to-r from-amber-500 to-amber-600 text-gray-950 shadow cursor-pointer';
-        navW.className = 'px-3.5 py-1.5 text-xs font-black rounded-lg transition flex items-center gap-1.5 text-gray-400 hover:text-white cursor-pointer';
-      } else {
-        navW.className = 'px-3.5 py-1.5 text-xs font-black rounded-lg transition flex items-center gap-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow cursor-pointer';
-        navP.className = 'px-3.5 py-1.5 text-xs font-black rounded-lg transition flex items-center gap-1.5 text-gray-400 hover:text-white cursor-pointer';
-      }
+      const navPub = document.getElementById('navTabPublish');
+      const activeTabCls = 'px-3.5 py-1.5 text-xs font-black rounded-lg transition flex items-center gap-1.5 text-ink-inverse shadow cursor-pointer bg-action hover:bg-action-hover';
+      const inactiveTabCls = 'px-3.5 py-1.5 text-xs font-black rounded-lg transition flex items-center gap-1.5 text-ink-muted hover:text-ink cursor-pointer';
+      if (navP) navP.className = isProducer ? activeTabCls : inactiveTabCls;
+      if (navW) navW.className = isWriter ? activeTabCls : inactiveTabCls;
+      if (navPub) navPub.className = isPublish ? activeTabCls : inactiveTabCls;
 
       const curProj = projectsList.find((p) => p.id === activeProjectId);
       const titleStr = curProj ? curProj.title : activeProjectId;
@@ -144,9 +180,9 @@
     }
 
 
-    // 🪗 模型配置 1~6 核心模型手风琴折叠控制 (单项展开，其余折叠)
+    // 🪗 模型配置 1~7 核心模型手风琴折叠控制 (单项展开，其余折叠)
     function toggleModelAccordion(idx, forceOpen = false) {
-      for (let i = 1; i <= 6; i++) {
+      for (let i = 1; i <= 7; i++) {
         const bodyEl = document.getElementById('accordionBodyModel' + i);
         const arrowEl = document.getElementById('accordionArrowModel' + i);
         const headerEl = document.getElementById('accordionHeaderModel' + i);
@@ -156,16 +192,16 @@
           if (isCurrentlyOpen && !forceOpen) {
             bodyEl.classList.add('hidden');
             if (arrowEl) arrowEl.textContent = '▶';
-            if (headerEl) headerEl.classList.remove('bg-gray-800/80', 'border-purple-500/60');
+            if (headerEl) headerEl.classList.remove('bg-subtle', 'border-accent-line');
           } else {
             bodyEl.classList.remove('hidden');
             if (arrowEl) arrowEl.textContent = '▼';
-            if (headerEl) headerEl.classList.add('bg-gray-800/80', 'border-purple-500/60');
+            if (headerEl) headerEl.classList.add('bg-subtle', 'border-accent-line');
           }
         } else {
           bodyEl.classList.add('hidden');
           if (arrowEl) arrowEl.textContent = '▶';
-          if (headerEl) headerEl.classList.remove('bg-gray-800/80', 'border-purple-500/60');
+          if (headerEl) headerEl.classList.remove('bg-subtle', 'border-accent-line');
         }
       }
       updateModelHeaderBadges();
@@ -178,6 +214,7 @@
       const iEl = document.getElementById('currentImageModelInput');
       const bgmEl = document.getElementById('currentBgmModelInput');
       const kwEl = document.getElementById('currentKeywordModelInput');
+      const trEl = document.getElementById('currentTranslateModelInput');
 
       const bW = document.getElementById('modelHeaderBadgeWriter');
       const bV = document.getElementById('modelHeaderBadgeVideo');
@@ -185,6 +222,7 @@
       const bI = document.getElementById('modelHeaderBadgeImage');
       const bB = document.getElementById('modelHeaderBadgeBgm');
       const bK = document.getElementById('modelHeaderBadgeKeyword');
+      const bTr = document.getElementById('modelHeaderBadgeTranslate');
 
       if (bW && wEl) bW.textContent = (wEl.value || '').split('/').pop() || '未指定';
       if (bV && vEl) bV.textContent = (vEl.value || '').split('/').pop() || '未指定';
@@ -192,6 +230,7 @@
       if (bI && iEl) bI.textContent = (iEl.value || '').split('/').pop() || '未指定';
       if (bB && bgmEl) bB.textContent = (bgmEl.value || '').split('/').pop() || '未指定';
       if (bK && kwEl) bK.textContent = (kwEl.value || '').split('/').pop() || '未指定';
+      if (bTr && trEl) bTr.textContent = (trEl.value || '').split('/').pop() || '未指定';
     }
 
     function toggleVisualModelModal(focusSection) {
@@ -206,6 +245,7 @@
         else if (focusSection === 'image') targetIdx = 4;
         else if (focusSection === 'bgm') targetIdx = 5;
         else if (focusSection === 'keyword') targetIdx = 6;
+        else if (focusSection === 'translate') targetIdx = 7;
         else targetIdx = 1;
 
         toggleModelAccordion(targetIdx, true);
@@ -217,6 +257,7 @@
           else if (targetIdx === 4) inputId = 'currentImageModelInput';
           else if (targetIdx === 5) inputId = 'currentBgmModelInput';
           else if (targetIdx === 6) inputId = 'currentKeywordModelInput';
+          else if (targetIdx === 7) inputId = 'currentTranslateModelInput';
           if (inputId) {
             const inputEl = document.getElementById(inputId);
             if (inputEl) inputEl.focus();
@@ -315,6 +356,11 @@
       updateModelHeaderBadges();
     }
 
+    function selectTranslateModelSlug(slug) {
+      document.getElementById('currentTranslateModelInput').value = slug;
+      updateModelHeaderBadges();
+    }
+
     async function testCurrentProviderConnection() {
       const apiKey = document.getElementById('currentApiKeyInput').value.trim();
       const baseUrl = document.getElementById('currentBaseUrlInput').value.trim();
@@ -331,7 +377,7 @@
       btn.innerHTML = '<span>⏳ 正在连接测试...</span>';
       if (statusEl) {
         statusEl.classList.remove('hidden');
-        statusEl.innerHTML = '<span class="text-amber-400">正在与服务网关通信...</span>';
+        statusEl.innerHTML = '<span class="text-warn">正在与服务网关通信...</span>';
       }
 
       try {
@@ -343,16 +389,16 @@
         });
         const data = await res.json();
         if (data.ok) {
-          if (statusEl) statusEl.innerHTML = '<span class="text-emerald-400 font-bold">✅ ' + data.message + '</span>';
+          if (statusEl) statusEl.innerHTML = '<span class="text-ok font-bold">✅ ' + data.message + '</span>';
           showToast('✅ ' + data.message);
         } else {
           const errMsg = data.error || '连接失败';
-          if (statusEl) statusEl.innerHTML = '<span class="text-rose-400 font-bold">❌ ' + errMsg + '</span>';
+          if (statusEl) statusEl.innerHTML = '<span class="text-danger font-bold">❌ ' + errMsg + '</span>';
           showToast('❌ ' + errMsg);
         }
       } catch (e) {
         const msg = (e?.name === 'TimeoutError' || e?.name === 'AbortError') ? '请求超时（20秒），请检查网络或代理设置' : e.message;
-        if (statusEl) statusEl.innerHTML = '<span class="text-rose-400 font-bold">❌ 请求失败: ' + msg + '</span>';
+        if (statusEl) statusEl.innerHTML = '<span class="text-danger font-bold">❌ 请求失败: ' + msg + '</span>';
         showToast('❌ 请求失败: ' + msg);
       } finally {
         btn.disabled = false;
@@ -370,7 +416,7 @@
       }
       if (statusEl) {
         statusEl.classList.remove('hidden');
-        statusEl.innerHTML = '<span class="text-amber-400">正在测试 ' + label + ' 连接...</span>';
+        statusEl.innerHTML = '<span class="text-warn">正在测试 ' + label + ' 连接...</span>';
       }
       try {
         const res = await fetch(endpoint, {
@@ -381,16 +427,16 @@
         });
         const data = await res.json();
         if (data.ok) {
-          if (statusEl) statusEl.innerHTML = '<span class="text-emerald-400 font-bold">✅ ' + data.message + '</span>';
+          if (statusEl) statusEl.innerHTML = '<span class="text-ok font-bold">✅ ' + data.message + '</span>';
           showToast('✅ ' + data.message);
         } else {
           const errMsg = data.error || (label + ' 连接失败');
-          if (statusEl) statusEl.innerHTML = '<span class="text-rose-400 font-bold">❌ ' + errMsg + '</span>';
+          if (statusEl) statusEl.innerHTML = '<span class="text-danger font-bold">❌ ' + errMsg + '</span>';
           showToast('❌ ' + errMsg);
         }
       } catch (e) {
         const msg = (e?.name === 'TimeoutError' || e?.name === 'AbortError') ? '请求超时（20秒）' : e.message;
-        if (statusEl) statusEl.innerHTML = '<span class="text-rose-400 font-bold">❌ 请求失败: ' + msg + '</span>';
+        if (statusEl) statusEl.innerHTML = '<span class="text-danger font-bold">❌ 请求失败: ' + msg + '</span>';
         showToast('❌ ' + label + ' 请求失败: ' + msg);
       } finally {
         if (btn) {
@@ -431,6 +477,7 @@
       ['imageModel', 'currentImageModelInput'],
       ['bgmModel', 'currentBgmModelInput'],
       ['keywordModel', 'currentKeywordModelInput'],
+      ['translateModel', 'currentTranslateModelInput'],
     ];
 
     function saveModelPrefsToLocal() {
@@ -466,6 +513,7 @@
         if (prefs.imageModel) visualConfig.imageModel = prefs.imageModel;
         if (prefs.bgmModel) visualConfig.bgmModel = prefs.bgmModel;
         if (prefs.keywordModel) visualConfig.keywordModel = prefs.keywordModel;
+        if (prefs.translateModel) visualConfig.translateModel = prefs.translateModel;
 
         const syncSelect = (selId, val) => {
           const sel = document.getElementById(selId);
@@ -477,6 +525,7 @@
         syncSelect('imageModelSelect', visualConfig.imageModel);
         syncSelect('bgmModelSelect', visualConfig.bgmModel);
         syncSelect('keywordModelSelect', visualConfig.keywordModel);
+        syncSelect('translateModelSelect', visualConfig.translateModel);
         updateModelBadge();
         updateModelHeaderBadges();
       } catch (e) {}
@@ -491,7 +540,7 @@
           el.addEventListener('change', saveModelPrefsToLocal);
         }
       }
-      for (const selId of ['writerModelSelect', 'videoModelSelect', 'textModelSelect', 'imageModelSelect', 'bgmModelSelect', 'keywordModelSelect']) {
+      for (const selId of ['writerModelSelect', 'videoModelSelect', 'textModelSelect', 'imageModelSelect', 'bgmModelSelect', 'keywordModelSelect', 'translateModelSelect']) {
         const sel = document.getElementById(selId);
         if (sel && !sel.dataset.prefBound) {
           sel.dataset.prefBound = '1';
@@ -509,8 +558,9 @@
       const videoModel = document.getElementById('currentVideoModelInput').value.trim();
       const textModel = document.getElementById('currentTextModelInput').value.trim();
       const imageModel = document.getElementById('currentImageModelInput').value.trim();
-      const bgmModel = (document.getElementById('currentBgmModelInput')?.value || '').trim() || 'deepseek/deepseek-chat';
+      const bgmModel = (document.getElementById('currentBgmModelInput')?.value || '').trim() || 'google/gemini-2.5-flash';
       const keywordModel = (document.getElementById('currentKeywordModelInput')?.value || '').trim() || textModel || 'deepseek/deepseek-chat';
+      const translateModel = (document.getElementById('currentTranslateModelInput')?.value || '').trim() || textModel || 'deepseek/deepseek-chat';
 
       visualConfig.apiKey = apiKey;
       visualConfig.baseUrl = baseUrl;
@@ -520,6 +570,7 @@
       visualConfig.imageModel = imageModel;
       visualConfig.bgmModel = bgmModel;
       visualConfig.keywordModel = keywordModel;
+      visualConfig.translateModel = translateModel;
 
       try {
         const res = await fetch('/api/save-visual-config?project=' + activeProjectId, {
@@ -536,7 +587,8 @@
             textModel,
             imageModel,
             bgmModel,
-            keywordModel
+            keywordModel,
+            translateModel
           })
         });
         const data = await res.json();
@@ -599,16 +651,20 @@
         const data = await res.json();
         projectsList = data.projects || [];
         
-        if (!projectsList.some(p => p.id === activeProjectId) && projectsList.length > 0) {
-          activeProjectId = projectsList[0].id;
+        if (!projectsList.some(p => p.id === activeProjectId)) {
+          activeProjectId = projectsList[0]?.id || null;
         }
+        pendingSelectedProjectId = activeProjectId;
 
         const sel = document.getElementById('projectSelect');
-        sel.innerHTML = projectsList.map(p => `
-          <option value="${p.id}" ${p.id === activeProjectId ? 'selected' : ''}>
-            ${p.title} (${p.id})
-          </option>
-        `).join('');
+        sel.replaceChildren();
+        for (const project of projectsList) {
+          const option = document.createElement('option');
+          option.value = project.id;
+          option.selected = project.id === activeProjectId;
+          option.textContent = `${project.title} (${project.id})`;
+          sel.appendChild(option);
+        }
 
         const cur = projectsList.find(p => p.id === activeProjectId);
         if (cur) {
@@ -632,27 +688,43 @@
     }
 
     async function deleteCurrentProject() {
-      if (!activeProjectId || activeProjectId === 'why_nikko_heritage_road_001') {
-        showToast('基准工程不可删除');
+      const targetProjectId = document.getElementById('projectSelect')?.value || pendingSelectedProjectId || activeProjectId;
+      if (!targetProjectId) {
+        showToast('当前没有可删除的工程');
         return;
       }
-      if (!window.confirm('确定删除当前工程及其本地文件吗？此操作无法撤销。')) return;
+      const targetProj = projectsList.find(p => p.id === targetProjectId);
+      const label = targetProj ? `${targetProj.title} (${targetProjectId})` : targetProjectId;
+      if (!window.confirm(`确定删除工程「${label}」及其本地文件吗？此操作无法撤销。`)) return;
       try {
         const res = await fetch('/api/delete-project', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ projectId: activeProjectId }),
+          body: JSON.stringify({ projectId: targetProjectId }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) throw new Error(data.error || '删除失败');
-        activeProjectId = data.nextActiveProjectId;
-        pendingSelectedProjectId = activeProjectId;
-        const url = new URL(window.location);
-        url.searchParams.set('project', activeProjectId);
-        window.history.pushState({}, '', url);
-        await loadProjects();
-        await loadWorkflow();
-        if (currentWorkspaceTab === 'writer') await loadWriterProjectData(activeProjectId);
+        if (targetProjectId === activeProjectId) {
+          activeProjectId = data.nextActiveProjectId || null;
+          pendingSelectedProjectId = activeProjectId;
+          const url = new URL(window.location);
+          if (!activeProjectId) {
+            localStorage.removeItem('whyvideo_active_project');
+            url.searchParams.delete('project');
+            window.location.assign(url.toString());
+            return;
+          }
+          localStorage.setItem('whyvideo_active_project', activeProjectId);
+          url.searchParams.set('project', activeProjectId);
+          window.history.pushState({}, '', url);
+          await loadProjects();
+          await loadWorkflow();
+          if (currentWorkspaceTab === 'writer') await loadWriterProjectData(activeProjectId);
+          else if (currentWorkspaceTab === 'publish') await loadPublishProject();
+        } else {
+          pendingSelectedProjectId = activeProjectId;
+          await loadProjects();
+        }
         showToast('已删除工程：' + data.deletedProjectId);
       } catch (e) {
         showToast('删除失败：' + e.message);
@@ -682,15 +754,16 @@
     }
 
 
-    const modelCatalogCache = { text: [], video: [], image: [] };
+    const modelCatalogCache = { text: [], video: [], image: [], audio: [] };
     const modelCatalogMeta = { text: null, video: null, image: null };
     const MODEL_SELECT_CONFIGS = {
       writer:  { catalog: 'text',  selectId: 'writerModelSelect',  inputId: 'currentWriterModelInput',  searchId: 'writerModelSearch',  placeholder: '🔽 选择文案大模型' },
       video:   { catalog: 'video', selectId: 'videoModelSelect',   inputId: 'currentVideoModelInput',   searchId: 'videoModelSearch',   placeholder: '🔽 选择视频生成模型' },
       text:    { catalog: 'text',  selectId: 'textModelSelect',    inputId: 'currentTextModelInput',    searchId: 'textModelSearch',    placeholder: '🔽 选择分镜提炼模型' },
       image:   { catalog: 'image', selectId: 'imageModelSelect',   inputId: 'currentImageModelInput',   searchId: 'imageModelSearch',   placeholder: '🔽 选择超清生图模型' },
-      bgm:     { catalog: 'text',  selectId: 'bgmModelSelect',     inputId: 'currentBgmModelInput',     searchId: 'bgmModelSearch',     placeholder: '🔽 选择 BGM 分析模型' },
-      keyword: { catalog: 'text',  selectId: 'keywordModelSelect', inputId: 'currentKeywordModelInput', searchId: 'keywordModelSearch', placeholder: '🔽 选择关键词提炼模型' },
+      bgm:       { catalog: 'audio', selectId: 'bgmModelSelect',       inputId: 'currentBgmModelInput',       searchId: 'bgmModelSearch',       placeholder: '🔽 选择支持音频输入的 BGM 模型' },
+      keyword:   { catalog: 'text',  selectId: 'keywordModelSelect',   inputId: 'currentKeywordModelInput',   searchId: 'keywordModelSearch',   placeholder: '🔽 选择关键词提炼模型' },
+      translate: { catalog: 'text',  selectId: 'translateModelSelect', inputId: 'currentTranslateModelInput', searchId: 'translateModelSearch', placeholder: '🔽 选择发布资料与翻译模型' },
     };
 
     function populateModelSelect(selectId, inputId, models, placeholderLabel, totalCount) {
@@ -742,7 +815,7 @@
       if (!cfg) return;
       const allModels = modelCatalogCache[cfg.catalog] || [];
       const q = (document.getElementById(cfg.searchId)?.value || '').trim().toLowerCase();
-      const tokens = q ? q.split(/s+/).filter(Boolean) : [];
+      const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
       const filtered = tokens.length === 0
         ? allModels
         : allModels.filter((m) => {
@@ -769,18 +842,18 @@
       const i = modelCatalogMeta.image;
       if (!t && !v && !i) {
         el.textContent = '⏳ 正在拉取实时模型列表...';
-        el.className = 'text-[10px] font-mono font-normal text-gray-400';
+        el.className = 'text-[10px] font-mono font-normal text-ink-muted';
         return;
       }
       const anyFallback = (t && t.source !== 'live') || (v && v.source !== 'live') || (i && i.source !== 'live');
       const summary = '文本 ' + (t ? t.count : '?') + ' · 视频 ' + (v ? v.count : '?') + ' · 生图 ' + (i ? i.count : '?');
       if (anyFallback) {
         el.textContent = '⚠️ 部分使用本地兜底（' + summary + '）';
-        el.className = 'text-[10px] font-mono font-bold text-amber-300';
+        el.className = 'text-[10px] font-mono font-bold text-warn';
       } else {
         const gwLabel = t?.gateway === 'gemini' ? 'Gemini网关' : (t?.gateway === 'custom' ? '自定义网关' : 'OpenRouter');
         el.textContent = '✅ 已在线拉取 (' + gwLabel + '): ' + summary;
-        el.className = 'text-[10px] font-mono font-bold text-emerald-300';
+        el.className = 'text-[10px] font-mono font-bold text-ok';
       }
     }
 
@@ -796,15 +869,30 @@
         const data = await res.json();
         if (data.ok && Array.isArray(data.models)) {
           modelCatalogCache.text = data.models;
+          const preferredAudio = ['google/gemini-2.5-flash', 'google/gemini-2.5-pro', 'openai/gpt-4o-audio-preview'];
+          const audioRank = (id) => {
+            const idx = preferredAudio.indexOf(id);
+            return idx === -1 ? 99 : idx;
+          };
+          const audioModels = data.models
+            .filter((m) => m.supports_audio)
+            .slice()
+            .sort((a, b) => audioRank(a.id) - audioRank(b.id));
+          modelCatalogCache.audio = audioModels.length > 0 ? audioModels : data.models;
           modelCatalogMeta.text = { source: data.source || 'live', gateway: data.gateway || 'openrouter', count: data.models.length, error: data.error || '' };
           const dl = document.getElementById('openrouterModelsList');
           if (dl) {
             dl.innerHTML = data.models.map(m => '<option value="' + escapeHtml(m.id) + '">' + escapeHtml(m.name || m.id) + '</option>').join('');
           }
+          const audioDl = document.getElementById('openrouterAudioModelsList');
+          if (audioDl) {
+            audioDl.innerHTML = modelCatalogCache.audio.map(m => '<option value="' + escapeHtml(m.id) + '">' + escapeHtml(m.name || m.id) + '</option>').join('');
+          }
           filterModelSelect('writer');
           filterModelSelect('text');
           filterModelSelect('bgm');
           filterModelSelect('keyword');
+          filterModelSelect('translate');
           populateWriterQuickSelect(data.models);
           updateModelCatalogStatusBadge();
         }
@@ -922,7 +1010,7 @@
         if (vEl) vEl.value = 'minimax/hailuo-3-max';
         if (tEl) tEl.value = 'deepseek/deepseek-chat';
         if (iEl) iEl.value = 'black-forest-labs/flux-3-image';
-        if (bgmEl) bgmEl.value = 'deepseek/deepseek-chat';
+        if (bgmEl) bgmEl.value = 'google/gemini-2.5-flash';
         showToast('🚀 已载入【OpenRouter 混合高性价比】预设！');
       }
       updateModelHeaderBadges();

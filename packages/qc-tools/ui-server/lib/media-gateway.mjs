@@ -3,9 +3,10 @@ import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
 import { rootDir, getPaths } from './config.mjs';
-import { callOpenRouterText } from './llm-gateway.mjs';
+import { callOpenRouterText, extractJsonFromText } from './llm-gateway.mjs';
 import { renderProducerPrompt } from '../../producer-prompts.mjs';
 import { scenesText, sceneSpokenRanges, spokenIndex } from '../../narration-timing.mjs';
+import { readImageDimensions } from '../../image-dimensions.mjs';
 
 /**
  * 调用大模型为每个镜头从原文中挑出 1~2 个"画面最先要表现的具体词"。
@@ -138,6 +139,7 @@ export function syncLocalProjectAssets(projectId) {
       } catch (e) {
         continue;
       }
+      const imgDims = mediaType === 'image' ? readImageDimensions(fullPath) : null;
       const newAssetId = `${mediaType === 'video' ? 'AST-VID-' : 'AST-IMG-'}${String(assetIndex.assets.length + 1).padStart(3, '0')}`;
       assetIndex.assets.push({
         asset_id: newAssetId,
@@ -148,7 +150,8 @@ export function syncLocalProjectAssets(projectId) {
         media_type: mediaType,
         duration_seconds: mediaType === 'video' ? 10.0 : null,
         duration_sec: mediaType === 'video' ? 10.0 : null,
-        resolution: '1920x1080',
+        resolution: imgDims ? `${imgDims.width}x${imgDims.height}` : '1920x1080',
+        ...(imgDims ? { natural_width: imgDims.width, natural_height: imgDims.height } : {}),
         license_status: 'approved',
         source_url: `local_asset://${f}`,
         tags: ['本工程本地素材', projectId],
@@ -396,48 +399,111 @@ export function registerGeneratedAsset(curPaths, projectId, sceneId, relPath, ty
   return assetId;
 }
 
-export async function callSearchKeywordExtractor(cfg, narrationText, projectContext = {}, chapterRef = '', projectDir = '', excludeKeyword = '') {
+export function normalizeKeywordLang(lang) {
+  const v = String(lang || '').trim().toLowerCase();
+  if (v === 'en' || v === 'english' || v === '英文') return 'en';
+  if (v === 'ja' || v === 'jp' || v === 'japanese' || v === '日语' || v === '日本語') return 'ja';
+  return 'zh';
+}
+
+export async function callSearchKeywordExtractor(cfg, narrationText, projectContext = {}, chapterRef = '', projectDir = '', excludeKeyword = '', lang = 'zh', recentKeywords = []) {
   const apiKey = (cfg.apiKey || '').trim();
   const baseUrl = (cfg.baseUrl || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
   const model = (cfg.keywordModel || cfg.textModel || cfg.model || 'deepseek/deepseek-chat').trim();
+  const normalizedLang = normalizeKeywordLang(lang);
 
   if (!apiKey) {
     throw new Error('未配置统一 API Key，请先在「AI 全流程模型调度中心」中填写 API Key');
   }
 
   const projTitle = projectContext.title || '深度知识纪录片';
-  const systemPrompt = renderProducerPrompt(projectDir, 'P1_keywords', {
+  let systemPrompt = renderProducerPrompt(projectDir, 'P1_keywords', {
     project_title: projTitle,
     chapter_ref: chapterRef || '',
   });
 
+  if (normalizedLang === 'en') {
+    systemPrompt += `\n\n【本次输出语言覆盖：English】
+忽略上文中“纯中文”的要求，改为仅输出 **1 个** 最适合在 Pexels 等国际实拍空镜库检索的**纯英文**视觉搜索词：
+1. 必须优先锚定【本镜头旁白】中独有的具体主体、机构、信源、数据指标、物品或动作（如 "Harvard university campus"、"reading online news article"、"research report document"、"exam paper grading"），严禁忽略本句内容而回退到【视频主题参考】的套话。
+2. 必须使用纯英文（2~6 个空格分隔的具体名词/动作词，如 "crowded Tokyo train station"、"semiconductor cleanroom worker"），严禁出现任何汉字。
+3. 严禁出现 "documentary"、"montage"、"news footage" 等无效平台词，专注具体可见的画面主体、场景与动作；若提供了【近期已用搜索词】，必须换用全新的画面主体。
+4. 必须且仅返回合法 JSON 对象：{"keyword": "..."}。`;
+  } else if (normalizedLang === 'ja') {
+    systemPrompt += `\n\n【本次输出语言覆盖：日本語】
+忽略上文中“纯中文”的要求，改为仅输出 **1 个** 最适合日本本土素材检索的**地道日语**视觉搜索词：
+1. 必须优先锚定【本镜头旁白】中独有的具体主体、机构、信源、物品或动作，严禁忽略本句内容而套用【视频主题参考】的重复套话。
+2. 使用自然日语词汇（汉字与假名组合，必要时可用空格或 JR/NHK 等常见日文缩写，如 "満員電車 通勤ラッシュ"、"京都 寺院 参拝"），当日本本土专有名词更精准时避免多余的“日本”前缀。
+3. 严禁出现中文简体专有套话或大段解释，专注具体可见的画面主体、场景与动作；若提供了【近期已用搜索词】，必须换用全新的画面主体。
+4. 必须且仅返回合法 JSON 对象：{"keyword": "..."}。`;
+  }
+
+  const cleanRecent = Array.isArray(recentKeywords)
+    ? Array.from(new Set(recentKeywords.map((k) => String(k || '').trim()).filter((k) => k && k !== excludeKeyword))).slice(0, 10)
+    : [];
   const excludeLine = excludeKeyword
     ? `\n【避开已用词】：请不要重复“${excludeKeyword}”，换一个同样贴合本句旁白的具体画面搜索词。`
     : '';
-  const userMessage = `【视频主题】：${projTitle}${chapterRef ? `\n【所属章节】：${chapterRef}` : ''}
-【本镜头旁白】：${narrationText}${excludeLine}
+  const recentLine = cleanRecent.length > 0
+    ? `\n【近期已用搜索词（严禁重复或雷同，必须换新画面主体）】：${cleanRecent.join(' | ')}`
+    : '';
+  const langPromptSuffix = normalizedLang === 'en'
+    ? '请紧扣【本镜头旁白】的独有画面内容，直接输出 1 个唯一最佳纯英文搜索词（JSON 对象 {"keyword": "..."}）：'
+    : normalizedLang === 'ja'
+      ? '请紧扣【本镜头旁白】的独有画面内容，直接输出 1 个唯一最佳日语搜索词（JSON 对象 {"keyword": "..."}）：'
+      : '请紧扣【本镜头旁白】的独有画面内容，直接输出 1 个唯一最佳纯中文搜索词（JSON 对象 {"keyword": "..."}）：';
+  const userMessage = `【本镜头旁白】：${narrationText}${excludeLine}${recentLine}
+【视频主题参考（仅作代词消歧背景，严禁直接套用主题词）】：${projTitle}${chapterRef ? `\n【所属章节】：${chapterRef}` : ''}
 
-请直接输出 1 个唯一最佳纯中文搜索词（JSON 对象 {"keyword": "..."}）：`;
+${langPromptSuffix}`;
 
-  const response = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    signal: AbortSignal.timeout(30000),
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-      'HTTP-Referer': 'https://github.com/mingdewu/WhyVideo',
-      'X-Title': 'WhyVideo Studio',
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userMessage },
-      ],
-      temperature: excludeKeyword ? 0.55 : 0.25,
-      max_tokens: 120,
-    }),
-  });
+  const temperature = excludeKeyword ? 0.55 : (cleanRecent.length > 0 ? 0.4 : 0.35);
+
+  const retryableStatus = new Set([429, 502, 503, 504]);
+  const maxAttempts = 3;
+  let response = null;
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      response = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(30000),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`,
+          'HTTP-Referer': 'https://github.com/mingdewu/WhyVideo',
+          'X-Title': 'WhyVideo Studio',
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userMessage },
+          ],
+          temperature,
+          max_tokens: 512,
+        }),
+      });
+      if (response.ok || !retryableStatus.has(response.status) || attempt === maxAttempts) {
+        break;
+      }
+      const retryAfterRaw = Number(response.headers?.get?.('retry-after'));
+      const waitMs = Number.isFinite(retryAfterRaw) && retryAfterRaw > 0
+        ? Math.min(retryAfterRaw * 1000, 10000)
+        : 1500 * attempt;
+      await new Promise((r) => setTimeout(r, waitMs));
+    } catch (err) {
+      lastErr = err;
+      if (attempt === maxAttempts) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 1500 * attempt));
+    }
+  }
+
+  if (!response) {
+    throw lastErr || new Error('关键词提炼模型请求失败');
+  }
 
   if (!response.ok) {
     const errText = await response.text();
@@ -445,16 +511,24 @@ export async function callSearchKeywordExtractor(cfg, narrationText, projectCont
   }
 
   const resJson = await response.json();
+  if (resJson.choices?.[0]?.finish_reason === 'length') {
+    throw new Error('模型输出被截断，未生成完整搜索词，请重试或更换关键词模型');
+  }
   const raw = resJson.choices?.[0]?.message?.content?.trim() || '';
   if (!raw) {
     throw new Error('模型未返回有效关键词内容');
   }
 
+  const keyword = parseSearchKeyword(raw, normalizedLang);
+  return { keyword, keywords: [keyword], lang: normalizedLang, usedModel: model };
+}
+
+export function parseSearchKeyword(raw, lang = 'zh') {
+  const normalizedLang = normalizeKeywordLang(lang);
   let candidates = [];
   const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-  try {
-    const objOrArrMatch = cleaned.match(/[\[{][\s\S]*[\]}]/);
-    const jsonVal = JSON.parse(objOrArrMatch ? objOrArrMatch[0] : cleaned);
+  const jsonVal = extractJsonFromText(cleaned);
+  if (jsonVal !== null) {
     if (typeof jsonVal === 'string') {
       candidates = [jsonVal];
     } else if (jsonVal && typeof jsonVal.keyword === 'string') {
@@ -464,24 +538,47 @@ export async function callSearchKeywordExtractor(cfg, narrationText, projectCont
     } else if (Array.isArray(jsonVal?.keywords)) {
       candidates = jsonVal.keywords;
     }
-  } catch (e) {
+  } else if (!/[{}\[\]:：`]/.test(cleaned)) {
     candidates = cleaned.split(/[\n,，、；;]+/);
   }
 
   const cleanList = Array.from(
     new Set(
       candidates
-        .map((item) => String(item || '').replace(/^[\s\-*•\d.、"'「」【】\[\]{}:：]+|[\s"'「」【】\[\]{}，。！？,.!?]+$/g, '').trim())
-        .filter((kw) => kw.length >= 2 && kw.length <= 24)
+        .filter((item) => typeof item === 'string')
+        .map((item) => item.replace(/^[\s\-*•\d.、"'「」【】]+|[\s"'「」【】\[\]{}，。！？,.!?]+$/g, '').trim())
+        .filter((kw) => {
+          if (normalizedLang === 'en') {
+            return kw.length >= 2 && kw.length <= 64
+              && /[a-zA-Z]/.test(kw)
+              && !/[\p{Script=Han}{}\[\]:：`\n]/u.test(kw)
+              && !['keyword', 'search keyword', 'english keyword', 'best keyword'].includes(kw.toLowerCase());
+          }
+          if (normalizedLang === 'ja') {
+            return kw.length >= 2 && kw.length <= 36
+              && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(kw)
+              && !/[{}\[\]:：`\n]/.test(kw)
+              && !['キーワード', '検索ワード', '日本語検索ワード'].includes(kw);
+          }
+          return kw.length >= 2 && kw.length <= 24
+            && /\p{Script=Han}/u.test(kw) && !/[a-zA-Z{}\[\]:：`]/.test(kw)
+            && !['唯一最佳中文搜索词', '唯一最佳纯中文搜索词', '中文搜索词', '搜索词', '关键词'].includes(kw);
+        })
     )
   );
 
   const keyword = cleanList[0] || '';
   if (!keyword) {
+    if (normalizedLang === 'en') {
+      throw new Error('未能从模型输出中解析出有效英文搜索词');
+    }
+    if (normalizedLang === 'ja') {
+      throw new Error('未能从模型输出中解析出有效日语搜索词');
+    }
     throw new Error('未能从模型输出中解析出有效中文搜索词');
   }
 
-  return { keyword, keywords: [keyword], usedModel: model };
+  return keyword;
 }
 
 

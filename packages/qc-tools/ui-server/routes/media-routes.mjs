@@ -1,10 +1,11 @@
-import { downloadUrlAsset, getDownloadProgress } from '../lib/download-service.mjs';
+import { downloadUrlAsset, getDownloadProgress, withProjectCommitLock } from '../lib/download-service.mjs';
 import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
 import { getPaths, readBody, normalizePromptConfig } from '../lib/config.mjs';
 import { syncTableToManifest, recompileProject } from '../lib/project-store.mjs';
 import { parseTimeRangeFromText, formatSecToMMSS, callLlmRemotionCompiler } from '../lib/scene-compiler.mjs';
+import { readImageDimensions } from '../../image-dimensions.mjs';
 import {
   syncLocalProjectAssets,
   extractLocalSmartPrompt,
@@ -12,6 +13,7 @@ import {
   registerGeneratedAsset,
   registerProjectAsset,
   callSearchKeywordExtractor,
+  normalizeKeywordLang,
   downloadRemoteMedia,
   callGatewayVideoGeneration,
   callGatewayImageGeneration,
@@ -21,6 +23,12 @@ import { getVoiceSttCapabilities, transcribeAudioBuffer } from '../lib/voice-stt
 const ALLOWED_SOURCE_MODES = new Set(['manual_upload', 'ai_ppt_slide', 'ai_generated_image', 'ai_generated_video']);
 
 export async function handleMediaRoutes(req, res, { url, pathname, queryProject }) {
+  function canEditProject(projectId) {
+    if (!req.user || req.accountStore.canWriteProject(req.user, projectId)) return true;
+    res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: '无权修改此工程' }));
+    return false;
+  }
   // 4.5 智能分镜与指示词提炼 API (调用 OpenRouter 统一网关指定的模型)
   if (req.method === 'POST' && pathname === '/api/extract-prompt') {
     const body = await readBody(req);
@@ -41,12 +49,50 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     return res.end(JSON.stringify({ ok: true, ...result }));
   }
 
-  // 4.55 AI 搜索关键词提炼 API (唯一最佳纯中文素材搜索词，支持单镜头或批量逐镜调用)
+  // 4.55 AI 搜索关键词提炼 API (支持中/英/日三语唯一最佳素材搜索词，支持单镜头、语言切换或批量逐镜调用)
   if (req.method === 'POST' && pathname === '/api/extract-search-keywords') {
     const body = await readBody(req);
-    const { projectId, sceneId, narrationText = '', chapterRef = '', keywordModel: overrideModel = '', excludeKeyword = '', persist = true } = body;
+    const {
+      projectId,
+      sceneId,
+      narrationText = '',
+      chapterRef = '',
+      keywordModel: overrideModel = '',
+      excludeKeyword = '',
+      recentKeywords = [],
+      lang = 'zh',
+      selectOnly = false,
+      keyword: selectedKw = '',
+      persist = true,
+    } = body;
+    const normalizedLang = normalizeKeywordLang(lang);
     const targetProj = projectId || queryProject;
     const curPaths = getPaths(targetProj);
+    if (selectOnly && selectedKw && sceneId) {
+      if (persist && fs.existsSync(curPaths.manifestPath)) {
+        try {
+          await withProjectCommitLock(targetProj, async () => {
+            if (!fs.existsSync(curPaths.manifestPath)) return;
+            const mf = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
+            const targetScene = (mf.scenes || []).find((s) => s.scene_id === sceneId);
+            if (targetScene) {
+              targetScene.selected_search_keyword = String(selectedKw).trim();
+              targetScene.selected_search_keyword_lang = normalizedLang;
+              targetScene.search_keywords_by_lang = {
+                ...(targetScene.search_keywords_by_lang || {}),
+                [normalizedLang]: String(selectedKw).trim(),
+              };
+              targetScene.search_keyword_candidates = [String(selectedKw).trim()];
+              fs.writeFileSync(curPaths.manifestPath, JSON.stringify(mf, null, 2), 'utf8');
+            }
+          });
+        } catch (persistErr) {
+          console.warn('[extract-search-keywords selectOnly persist warning]:', persistErr.message);
+        }
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: true, keyword: String(selectedKw).trim(), lang: normalizedLang }));
+    }
     let promptCfg = {};
     if (fs.existsSync(curPaths.promptConfigPath)) {
       try { promptCfg = JSON.parse(fs.readFileSync(curPaths.promptConfigPath, 'utf8')); } catch (e) {}
@@ -59,17 +105,37 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     if (overrideModel && String(overrideModel).trim()) {
       normalizedCfg.keywordModel = String(overrideModel).trim();
     }
+    const cleanRecentKeywords = Array.isArray(recentKeywords)
+      ? recentKeywords.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 10)
+      : [];
     try {
-      const result = await callSearchKeywordExtractor(normalizedCfg, narrationText, projectContext, chapterRef, curPaths.projectDir, excludeKeyword);
+      const result = await callSearchKeywordExtractor(
+        normalizedCfg,
+        narrationText,
+        projectContext,
+        chapterRef,
+        curPaths.projectDir,
+        excludeKeyword,
+        normalizedLang,
+        cleanRecentKeywords
+      );
       if (persist && sceneId && fs.existsSync(curPaths.manifestPath)) {
         try {
-          const mf = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
-          const targetScene = (mf.scenes || []).find((s) => s.scene_id === sceneId);
-          if (targetScene) {
-            targetScene.selected_search_keyword = result.keyword;
-            targetScene.search_keyword_candidates = [result.keyword];
-            fs.writeFileSync(curPaths.manifestPath, JSON.stringify(mf, null, 2), 'utf8');
-          }
+          await withProjectCommitLock(targetProj, async () => {
+            if (!fs.existsSync(curPaths.manifestPath)) return;
+            const mf = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
+            const targetScene = (mf.scenes || []).find((s) => s.scene_id === sceneId);
+            if (targetScene) {
+              targetScene.selected_search_keyword = result.keyword;
+              targetScene.selected_search_keyword_lang = result.lang || normalizedLang;
+              targetScene.search_keywords_by_lang = {
+                ...(targetScene.search_keywords_by_lang || {}),
+                [result.lang || normalizedLang]: result.keyword,
+              };
+              targetScene.search_keyword_candidates = [result.keyword];
+              fs.writeFileSync(curPaths.manifestPath, JSON.stringify(mf, null, 2), 'utf8');
+            }
+          });
         } catch (persistErr) {
           console.warn('[extract-search-keywords persist warning]:', persistErr.message);
         }
@@ -105,9 +171,13 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     const normalizedCfg = normalizePromptConfig(promptCfg);
 
     if (globalPrompt !== undefined) {
-      normalizedCfg.global_ai_visual_prompt = globalPrompt;
-      normalizedCfg.updated_at = new Date().toISOString();
-      fs.writeFileSync(curPaths.promptConfigPath, JSON.stringify(normalizedCfg, null, 2), 'utf8');
+      const mergedCfg = {
+        ...promptCfg,
+        ...normalizedCfg,
+        global_ai_visual_prompt: globalPrompt,
+        updated_at: new Date().toISOString(),
+      };
+      fs.writeFileSync(curPaths.promptConfigPath, JSON.stringify(mergedCfg, null, 2), 'utf8');
     }
 
     const targetManifest = manifest || JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
@@ -379,8 +449,16 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     const body = await readBody(req);
     const { sceneId, fileName, fileType, dataUrl, projectId } = body;
     const targetProject = projectId || queryProject;
+    if (req.user && !req.accountStore.canWriteProject(req.user, targetProject)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ error: '无权修改此工程' }));
+    }
     const curPaths = getPaths(targetProject);
 
+    if (typeof sceneId !== 'string' || !sceneId || typeof fileName !== 'string' || !fileName || typeof dataUrl !== 'string') {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: '缺少素材信息' }));
+    }
     const matches = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
     if (!matches) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -390,7 +468,8 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     const buffer = Buffer.from(matches[2], 'base64');
     const isVideo = (fileType && fileType.startsWith('video/')) || /\.(mp4|mov|webm)$/i.test(fileName);
     const folder = isVideo ? 'assets/video' : 'assets/images';
-    const safeFile = `${sceneId.toLowerCase()}_${Date.now()}_${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const safeScene = sceneId.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+    const safeFile = `${safeScene}_${Date.now()}_${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
     const relPath = `${folder}/${safeFile}`;
     const diskPath = path.join(curPaths.publicDir, relPath);
 
@@ -417,6 +496,7 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       } catch (e) {}
     }
 
+    const imgDims = !isVideo ? readImageDimensions(diskPath) : null;
     const newAsset = {
       asset_id: newAssetId,
       path: relPath,
@@ -426,7 +506,8 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       media_type: isVideo ? 'video' : 'image',
       duration_seconds: isVideo ? probedDur : null,
       duration_sec: isVideo ? probedDur : null,
-      resolution: '1920x1080',
+      resolution: imgDims ? `${imgDims.width}x${imgDims.height}` : '1920x1080',
+      ...(imgDims ? { natural_width: imgDims.width, natural_height: imgDims.height } : {}),
       license_status: 'approved',
       source_url: `manual_upload://${safeFile}`,
       tags: ['人工上传', sceneId, fileName],
@@ -459,14 +540,20 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
 
   if (req.method === 'GET' && pathname === '/api/download-progress') {
     const jobId = String(url.searchParams.get('jobId') || '').trim();
-    const job = getDownloadProgress(jobId);
+    if (req.user && !req.accountStore.canReadProject(req.user, queryProject)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ error: '无权访问此工程' }));
+    }
+    const job = getDownloadProgress(jobId, queryProject);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify({ ok: true, ...job }));
   }
 
   // 6.5 仅通过本机哼哼猫桌面端 (meowload CLI) 解析网络链接并按指定片段下载视频/图片素材到当前工程专属 assets 目录（绝不调用远程收费 API）
   if (req.method === 'POST' && pathname === '/api/download-url-asset') {
-    const result = await downloadUrlAsset(await readBody(req), queryProject);
+    const body = await readBody(req);
+    if (!canEditProject(body.projectId || queryProject)) return true;
+    const result = await downloadUrlAsset(body, queryProject);
     res.writeHead(result.status, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify(result.body));
   }
@@ -476,6 +563,7 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     const body = await readBody(req);
     const { sceneId, assetId, projectId } = body;
     const targetProject = projectId || queryProject;
+    if (!canEditProject(targetProject)) return true;
     const curPaths = getPaths(targetProject);
 
     const syncedAssetIndex = syncLocalProjectAssets(targetProject);
@@ -526,6 +614,7 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     const body = await readBody(req);
     const { sceneId, projectId } = body;
     const targetProject = projectId || queryProject;
+    if (!canEditProject(targetProject)) return true;
     const curPaths = getPaths(targetProject);
 
     const manifest = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
@@ -546,6 +635,7 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     const body = await readBody(req);
     const { sceneId, projectId, keepOriginalAudio, originalAudioVolume } = body;
     const targetProject = projectId || queryProject;
+    if (!canEditProject(targetProject)) return true;
     const curPaths = getPaths(targetProject);
 
     const manifest = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
@@ -725,26 +815,32 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       if (hasValidRange) {
         const sSec = Math.max(0, Number(Number(rawStart).toFixed(1)));
         const eSec = Number(Number(rawEnd).toFixed(1));
-        // 始终将解析出的秒数绑定为下载按钮的片段跳转指令，方便用户随后点「⬇️ 下载」时直接局部下载
-        scene.download_clip_start_sec = sSec;
-        scene.download_clip_end_sec = eSec;
-
         const localDur = Number(boundAsset?.duration_seconds || 0);
         const isForRemoteDownload = !hasBoundManualVideo
-          || /下载|原视频|原片|拉取|链接/.test(pStr)
-          || (localDur > 0 && eSec > localDur + 0.5);
+          || /下载|拉取|链接/.test(pStr);
 
         if (isForRemoteDownload) {
+          scene.download_clip_start_sec = sSec;
+          scene.download_clip_end_sec = eSec;
           delete modCopy.trim_start_sec;
           delete modCopy.trim_end_sec;
           const rangeStr = `${formatSecToMMSS(sSec)} (${sSec}s) ~ ${formatSecToMMSS(eSec)} (${eSec}s)`;
           parsed.summary = `🎯 已生成下载片段跳转指令：${rangeStr} [共 ${(eSec - sSec).toFixed(1)}s]，现在填入 URL 点击「⬇️ 下载」将只下载该片段！`;
           parsed.ai_speech_reply = `🎯 已将你的口令编译为局部下载指令：点击下方「⬇️ 下载片段 (${formatSecToMMSS(sSec)}~${formatSecToMMSS(eSec)})」按钮时，将直接从原视频跳转抓取第 ${formatSecToMMSS(sSec)}（${sSec}秒）至 ${formatSecToMMSS(eSec)}（${eSec}秒）这 ${(eSec - sSec).toFixed(1)} 秒存入本工程 assets/video 目录，不占额外内存与空间！`;
         } else {
-          scene.trim_start_sec = sSec;
-          scene.trim_end_sec = eSec;
-          modCopy.trim_start_sec = sSec;
-          modCopy.trim_end_sec = eSec;
+          delete scene.download_clip_start_sec;
+          delete scene.download_clip_end_sec;
+          const clampedEnd = (localDur > 0 && eSec > localDur) ? Number(localDur.toFixed(1)) : eSec;
+          const clampedStart = Math.min(sSec, Math.max(0, Number((clampedEnd - 0.5).toFixed(1))));
+          scene.trim_start_sec = clampedStart;
+          scene.trim_end_sec = clampedEnd;
+          modCopy.trim_start_sec = clampedStart;
+          modCopy.trim_end_sec = clampedEnd;
+          if (localDur > 0 && eSec > localDur) {
+            const note = `（本地素材总长 ${localDur.toFixed(1)}s，已自动按实际时长裁剪为 ${formatSecToMMSS(clampedStart)}~${formatSecToMMSS(clampedEnd)}）`;
+            parsed.summary = (parsed.summary || '已完成本地视频裁剪') + note;
+            parsed.ai_speech_reply = (parsed.ai_speech_reply || parsed.summary);
+          }
         }
       }
 
@@ -789,6 +885,7 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     const body = await readBody(req);
     const { sceneId, projectId } = body;
     const targetProject = projectId || queryProject;
+    if (!canEditProject(targetProject)) return true;
     const curPaths = getPaths(targetProject);
 
     const manifest = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
@@ -816,6 +913,7 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     const body = await readBody(req);
     const { sceneId, projectId } = body;
     const targetProject = projectId || queryProject;
+    if (!canEditProject(targetProject)) return true;
     const curPaths = getPaths(targetProject);
 
     const manifest = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
@@ -843,6 +941,7 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     const body = await readBody(req);
     const { sceneId, sourceMode, projectId } = body;
     const targetProject = projectId || queryProject;
+    if (!canEditProject(targetProject)) return true;
     const curPaths = getPaths(targetProject);
 
     const manifest = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
@@ -868,6 +967,7 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     const body = await readBody(req);
     const { sceneId, assetId, isSharedWithPrev, projectId } = body;
     const targetProject = projectId || queryProject;
+    if (!canEditProject(targetProject)) return true;
     const curPaths = getPaths(targetProject);
 
     const manifest = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));

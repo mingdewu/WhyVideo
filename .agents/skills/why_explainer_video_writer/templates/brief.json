@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "WhyExplainerBrief",
-  "description": "中文“为什么”知识型长视频立项与范围定义 Brief",
+  "description": "中文“为什么”强起伏知识视频立项与范围定义 Brief（支持 3–6 分钟紧凑短片与 8–30 分钟深度长片）",
   "type": "object",
   "required": [
     "project_id",
@@ -81,15 +81,15 @@
     },
     "target_duration_minutes": {
       "type": "integer",
-      "minimum": 20,
-      "maximum": 30,
-      "description": "目标成片时长（分钟），通常为 20 至 30 分钟"
+      "minimum": 3,
+      "maximum": 60,
+      "description": "目标成片时长（分钟）：紧凑短片建议 3 至 6 分钟，深度长片 8 至 30 分钟"
     },
     "estimated_word_count": {
       "type": "integer",
-      "minimum": 5500,
-      "maximum": 9500,
-      "description": "目标中文字数（按正常语速约 280-300 字/分钟估算）"
+      "minimum": 700,
+      "maximum": 15000,
+      "description": "目标中文字数（按正常口播语速约 240-260 字/分钟估算）"
     },
     "language": {
       "type": "string",
@@ -98,9 +98,9 @@
     },
     "planned_chapter_count": {
       "type": "integer",
-      "minimum": 5,
-      "maximum": 7,
-      "description": "规划的正文章节数量（严格限定为 5 到 7 章）"
+      "minimum": 2,
+      "maximum": 8,
+      "description": "规划的正文章节数量（3–6 分钟短片建议 2–3 章；8–30 分钟长片建议 4–6 章）"
     },
     "taboos_and_exclusions": {
       "type": "array",

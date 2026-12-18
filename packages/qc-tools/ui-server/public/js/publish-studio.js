@@ -1,262 +1,843 @@
 let publishRequest = 0;
+let publishCaptionRequest = 0;
+let publishCoverRequest = 0;
+let publishGeneratedCoverUrl = '';
+let publishResolvedVideo = { project: '', url: '' };
+let publishActiveLang = 'zh';
+let publishLangDrafts = { zh: {}, en: {}, ja: {} };
+let publishLangCaptions = { zh: '', en: '', ja: '' };
+let publishLangAudio = { zh: false, en: false, ja: false };
+let youtubeFirstMissingForeignLang = '';
+const PUBLISH_LANG_META = {
+  zh: { label: '中文', ytCode: 'zh-Hans' },
+  en: { label: 'English', ytCode: 'en' },
+  ja: { label: '日本語', ytCode: 'ja' },
+};
+
+function getPublishStorageKey(project, lang = 'zh') {
+  return lang === 'zh' ? ('whyvideo_publish_' + project) : ('whyvideo_publish_' + project + '_' + lang);
+}
+
+function readLocalPublishDraft(project, lang = 'zh') {
+  try {
+    return JSON.parse(localStorage.getItem(getPublishStorageKey(project, lang)) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+const publishCopySaveTimers = new Map();
+
+function hasDraftContent(draft) {
+  return Boolean(
+    draft &&
+    (String(draft.title || '').trim() ||
+      String(draft.description || '').trim() ||
+      String(draft.tags || '').trim() ||
+      String(draft.coverKeywords || '').trim())
+  );
+}
+
+function writeLocalPublishDraft(project, lang, draft) {
+  try {
+    localStorage.setItem(getPublishStorageKey(project, lang), JSON.stringify(draft));
+  } catch {}
+}
+
+async function savePublishDraftToServer(project, lang, draft) {
+  if (!project) return;
+  try {
+    await fetch('/api/publish/copy?project=' + encodeURIComponent(project), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lang, ...draft }),
+    });
+  } catch {}
+}
+
+function scheduleSavePublishDraftToServer(project, lang, draft) {
+  if (!project) return;
+  const key = project + ':' + lang;
+  const prev = publishCopySaveTimers.get(key);
+  if (prev) clearTimeout(prev);
+  const snapshot = { ...draft };
+  const timer = setTimeout(() => {
+    publishCopySaveTimers.delete(key);
+    void savePublishDraftToServer(project, lang, snapshot);
+  }, 600);
+  publishCopySaveTimers.set(key, timer);
+}
+
+function captureCurrentPublishFormToDraft(project = activeProjectId, lang = publishActiveLang, { syncServer = true } = {}) {
+  if (!project) return {};
+  const draft = {
+    title: document.getElementById('publishTitle')?.value || '',
+    description: document.getElementById('publishDescription')?.value || '',
+    tags: document.getElementById('publishTags')?.value || '',
+    coverKeywords: document.getElementById('publishCoverKeywords')?.value || '',
+    updatedAt: new Date().toISOString(),
+  };
+  publishLangDrafts[lang] = draft;
+  writeLocalPublishDraft(project, lang, draft);
+  if (syncServer) {
+    scheduleSavePublishDraftToServer(project, lang, draft);
+  }
+  refreshYoutubeBundleSummary();
+  return draft;
+}
+
+function mergeMultilingualTags(drafts, maxLen = 500) {
+  const seen = new Set();
+  const merged = [];
+  for (const code of ['zh', 'en', 'ja']) {
+    const raw = String(drafts?.[code]?.tags || '');
+    for (const part of raw.split(/[,，\n]/)) {
+      const tag = part.trim();
+      if (!tag) continue;
+      const key = tag.toLowerCase();
+      if (seen.has(key)) continue;
+      const candidate = [...merged, tag];
+      const encodedLen = candidate.map((t) => (t.includes(' ') ? '"' + t + '"' : t)).join(',').length;
+      if (encodedLen > maxLen) continue;
+      seen.add(key);
+      merged.push(tag);
+    }
+  }
+  return merged;
+}
+
+function buildYoutubeDescription(description, tags) {
+  const original = String(description || '').trim();
+  const hashtagPattern = /[#＃]([\p{L}\p{M}\p{N}_]+)/gu;
+  const seen = new Set([...original.matchAll(hashtagPattern)].map((m) => m[1].toLowerCase()));
+  const additions = [];
+  const parts = Array.isArray(tags) ? tags : String(tags || '').split(/[,，\n]/);
+  for (const part of parts) {
+    const tag = String(part).normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}_]/gu, '');
+    if (!tag || seen.has(tag.toLowerCase()) || seen.size >= 15) continue;
+    const candidate = original + (original ? '\n\n' : '') + [...additions, '#' + tag].join(' ');
+    if (new TextEncoder().encode(candidate).length > 5000) continue;
+    seen.add(tag.toLowerCase());
+    additions.push('#' + tag);
+  }
+  return additions.length ? original + (original ? '\n\n' : '') + additions.join(' ') : original;
+}
+
+function getSelectedYoutubePublishLangs() {
+  const map = [
+    ['zh', document.getElementById('youtubePublishLangZh')],
+    ['en', document.getElementById('youtubePublishLangEn')],
+    ['ja', document.getElementById('youtubePublishLangJa')],
+  ];
+  const hasCheckboxes = map.some(([, el]) => el && typeof el.checked === 'boolean');
+  if (!hasCheckboxes) return ['zh'];
+  return map.filter(([, el]) => Boolean(el?.checked)).map(([code]) => code);
+}
+
+function restoreYoutubePublishLangSelection(project) {
+  let saved = null;
+  try {
+    const raw = localStorage.getItem('whyvideo_youtube_publish_langs_' + project);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) saved = parsed.filter((c) => ['zh', 'en', 'ja'].includes(c));
+    }
+  } catch {}
+  const target = saved || ['zh'];
+  const zhEl = document.getElementById('youtubePublishLangZh');
+  const enEl = document.getElementById('youtubePublishLangEn');
+  const jaEl = document.getElementById('youtubePublishLangJa');
+  if (zhEl) zhEl.checked = target.includes('zh');
+  if (enEl) enEl.checked = target.includes('en');
+  if (jaEl) jaEl.checked = target.includes('ja');
+}
+
+function onYoutubePublishLangChange() {
+  try {
+    localStorage.setItem('whyvideo_youtube_publish_langs_' + activeProjectId, JSON.stringify(getSelectedYoutubePublishLangs()));
+  } catch {}
+  refreshYoutubeBundleSummary();
+}
+
+function evaluateYoutubePublishReadiness(snapshotCaps) {
+  const selectedLangs = getSelectedYoutubePublishLangs();
+  const missingItems = [];
+  let firstMissingForeignLang = '';
+  for (const code of selectedLangs) {
+    if (code === 'zh') {
+      if (!String(snapshotCaps.zh || '').trim()) {
+        missingItems.push('中文字幕未生成');
+      }
+      continue;
+    }
+    const label = code === 'ja' ? '日语' : '英语';
+    const hasSrt = Boolean(String(snapshotCaps[code] || '').trim());
+    if (!hasSrt) {
+      missingItems.push(label + '字幕未生成');
+      if (!firstMissingForeignLang) firstMissingForeignLang = code;
+    }
+  }
+  return { selectedLangs, missingItems, firstMissingForeignLang };
+}
+
+function refreshYoutubeBundleSummary() {
+  const summaryEl = document.getElementById('youtubeMultiLangSummary');
+  if (!summaryEl) return;
+  const activeTitle = document.getElementById('publishTitle')?.value || '';
+  const activeDesc = document.getElementById('publishDescription')?.value || '';
+  const activeCap = document.getElementById('publishCaptions')?.value || '';
+  const snapshotDrafts = {
+    zh: publishActiveLang === 'zh' ? { ...(publishLangDrafts.zh || {}), title: activeTitle, description: activeDesc, tags: document.getElementById('publishTags')?.value || '' } : (publishLangDrafts.zh || {}),
+    en: publishActiveLang === 'en' ? { ...(publishLangDrafts.en || {}), title: activeTitle, description: activeDesc, tags: document.getElementById('publishTags')?.value || '' } : (publishLangDrafts.en || {}),
+    ja: publishActiveLang === 'ja' ? { ...(publishLangDrafts.ja || {}), title: activeTitle, description: activeDesc, tags: document.getElementById('publishTags')?.value || '' } : (publishLangDrafts.ja || {}),
+  };
+  const snapshotCaps = {
+    zh: publishActiveLang === 'zh' ? activeCap : (publishLangCaptions.zh || ''),
+    en: publishActiveLang === 'en' ? activeCap : (publishLangCaptions.en || ''),
+    ja: publishActiveLang === 'ja' ? activeCap : (publishLangCaptions.ja || ''),
+  };
+  const { selectedLangs, missingItems, firstMissingForeignLang } = evaluateYoutubePublishReadiness(snapshotCaps);
+  youtubeFirstMissingForeignLang = firstMissingForeignLang;
+
+  const langStatuses = selectedLangs.map((code) => {
+    if (code === 'zh') {
+      const hasTitle = Boolean((snapshotDrafts.zh.title || '').trim());
+      const hasSrt = Boolean(snapshotCaps.zh.trim());
+      return '中文（资料 ' + (hasTitle ? '✓' : '未填') + ' · 字幕 ' + (hasSrt ? '✓' : '未生成') + '）';
+    }
+    const label = code === 'ja' ? '日本語' : 'English';
+    const hasTitle = Boolean((snapshotDrafts[code]?.title || '').trim());
+    const hasAudio = Boolean(publishLangAudio[code]);
+    const hasSrt = Boolean((snapshotCaps[code] || '').trim());
+    return label + '（资料 ' + (hasTitle ? '✓' : '未填') + ' · 配音 ' + (hasAudio ? '✓' : '未生成') + ' · 字幕 ' + (hasSrt ? '✓' : '未生成') + '）';
+  });
+  const mergedTagCount = mergeMultilingualTags(snapshotDrafts, 500).length;
+
+  summaryEl.textContent = selectedLangs.length
+    ? ('已选发布语言：' + langStatuses.join('｜') + '｜合并搜索标签（' + mergedTagCount + ' 个）。注：YouTube API 仅支持 1 张主封面，外语独立封面与配音音轨请在上传后前往 YouTube Studio 补充。')
+    : '当前未勾选任何发布语言，请至少勾选一种语言后再发布。';
+
+  const alertEl = document.getElementById('youtubePublishReadinessAlert');
+  const alertTextEl = document.getElementById('youtubePublishReadinessText');
+  const gotoBtn = document.getElementById('youtubePublishGotoForeignDubBtn');
+  if (alertEl && alertTextEl) {
+    if (selectedLangs.length === 0) {
+      alertTextEl.textContent = '请至少勾选一种要发布的语言（中文 / 英语 / 日语）。';
+      alertEl.classList.remove('hidden');
+      if (gotoBtn) gotoBtn.classList.add('hidden');
+    } else if (missingItems.length > 0) {
+      alertTextEl.textContent = '⚠️ 以下已勾选语言尚未生成完整内容：' + missingItems.join('；') + '。请先生成后再发布，或取消勾选该语言。';
+      alertEl.classList.remove('hidden');
+      if (gotoBtn) gotoBtn.classList.toggle('hidden', !firstMissingForeignLang);
+    } else {
+      alertTextEl.textContent = '';
+      alertEl.classList.add('hidden');
+      if (gotoBtn) gotoBtn.classList.add('hidden');
+    }
+  }
+
+  const summaryCaptionEl = document.getElementById('publishCaptionSummary');
+  if (summaryCaptionEl) {
+    const curSrt = snapshotCaps[publishActiveLang] || '';
+    if (curSrt.trim()) {
+      const cueCount = curSrt.trim().split(/\n\s*\n/).length;
+      summaryCaptionEl.textContent = '✅ 已就绪（约 ' + cueCount + ' 段）';
+    } else {
+      summaryCaptionEl.textContent = publishActiveLang === 'zh' ? '尚未载入字幕' : '尚未生成';
+    }
+  }
+}
+
+function applyPublishDraftToForm(lang = publishActiveLang) {
+  const draft = publishLangDrafts[lang] || {};
+  const titleEl = document.getElementById('publishTitle');
+  const descEl = document.getElementById('publishDescription');
+  const tagsEl = document.getElementById('publishTags');
+  const kwInput = document.getElementById('publishCoverKeywords');
+  if (titleEl) titleEl.value = draft.title || '';
+  if (descEl) descEl.value = draft.description || '';
+  if (tagsEl) tagsEl.value = draft.tags || '';
+  if (kwInput) kwInput.value = draft.coverKeywords || '';
+}
+
+function setPublishTranslateBanner(message, { visible = true, tone = 'info' } = {}) {
+  const banner = document.getElementById('publishTranslateBanner');
+  if (!banner) return;
+  if (!visible || !message) {
+    banner.textContent = '';
+    banner.classList.add('hidden');
+    return;
+  }
+  const toneClass = tone === 'error'
+    ? 'border-danger text-danger bg-subtle'
+    : (tone === 'success' ? 'border-ok-line text-ok bg-ok-soft' : 'border-line-strong text-ink bg-subtle');
+  banner.className = 'rounded-xl border px-4 py-3 text-sm font-medium ' + toneClass;
+  banner.textContent = message;
+  banner.classList.remove('hidden');
+}
+
+function updatePublishLanguageUi(lang = publishActiveLang) {
+  const meta = PUBLISH_LANG_META[lang] || PUBLISH_LANG_META.zh;
+  const tabMap = { zh: 'publishLangTabZh', en: 'publishLangTabEn', ja: 'publishLangTabJa' };
+  for (const [code, id] of Object.entries(tabMap)) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    const active = code === lang;
+    btn.className = active
+      ? 'flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-bold bg-action text-ink-inverse transition cursor-pointer text-center'
+      : 'flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-semibold text-ink hover:bg-surface transition cursor-pointer text-center';
+  }
+  for (const badgeId of ['publishCoverLangBadge', 'publishCopyLangBadge', 'publishCaptionLangBadge']) {
+    const el = document.getElementById(badgeId);
+    if (el) el.textContent = meta.label;
+  }
+  refreshYoutubeBundleSummary();
+
+  const zhRow = document.getElementById('publishZhTranslateRow');
+  if (zhRow) zhRow.classList.toggle('hidden', lang !== 'zh');
+  const zhCaptionBar = document.getElementById('publishZhCaptionBar');
+  if (zhCaptionBar) zhCaptionBar.classList.toggle('hidden', lang !== 'zh');
+  const foreignCaptionBar = document.getElementById('publishForeignCaptionBar');
+  if (foreignCaptionBar) foreignCaptionBar.classList.toggle('hidden', lang === 'zh');
+  const translateSrtBtn = document.getElementById('publishTranslateSrtBtn');
+  if (translateSrtBtn && !translateSrtBtn.disabled) {
+    translateSrtBtn.textContent = lang === 'ja' ? '🌐 按中文字幕时间轴生成日语字幕' : '🌐 按中文字幕时间轴生成英语字幕';
+  }
+  const srtStatusEl = document.getElementById('publishCaptionTranslateStatus');
+  if (srtStatusEl) srtStatusEl.textContent = '';
+  const dubBox = document.getElementById('publishForeignDubBox');
+  if (dubBox) dubBox.classList.toggle('hidden', lang === 'zh');
+  const narrationBox = document.getElementById('publishForeignNarrationBox');
+  if (narrationBox) narrationBox.classList.toggle('hidden', lang === 'zh');
+  const dubLangBadge = document.getElementById('publishForeignDubLangBadge');
+  if (dubLangBadge) dubLangBadge.textContent = meta.label;
+}
+function showPublishCoverPreview(url, { isBlob = false, downloadName = 'cover.jpg' } = {}) {
+  const preview = document.getElementById('publishCoverPreview');
+  if (preview) {
+    if (!preview.dataset) preview.dataset = {};
+    if (preview.dataset.blobUrl) URL.revokeObjectURL(preview.dataset.blobUrl);
+    preview.dataset.blobUrl = isBlob ? url : '';
+    preview.src = url;
+    preview.classList.remove('hidden');
+  }
+  const dl = document.getElementById('publishCoverDownload');
+  if (dl) {
+    dl.href = url;
+    dl.download = downloadName;
+    dl.classList.remove('hidden');
+  }
+}
+function clearPublishCoverPreview() {
+  const preview = document.getElementById('publishCoverPreview');
+  if (preview) {
+    if (!preview.dataset) preview.dataset = {};
+    if (preview.dataset.blobUrl) URL.revokeObjectURL(preview.dataset.blobUrl);
+    preview.dataset.blobUrl = '';
+    preview.removeAttribute?.('src');
+    preview.classList.add('hidden');
+  }
+  const dl = document.getElementById('publishCoverDownload');
+  if (dl) {
+    dl.removeAttribute?.('href');
+    dl.classList.add('hidden');
+  }
+  publishGeneratedCoverUrl = '';
+}
+async function resolveSelectedPublishCover() {
+  const localFile = document.getElementById('publishCover')?.files?.[0] || null;
+  if (localFile) return localFile;
+  if (!publishGeneratedCoverUrl) return null;
+  const resp = await fetch(publishGeneratedCoverUrl, { cache: 'no-store' });
+  if (!resp.ok) throw new Error('无法读取已生成的封面图片，请重新生成或选择本地图片。');
+  const blob = await resp.blob();
+  if (!blob || !blob.size) throw new Error('已生成的封面图片为空，请重新生成。');
+  return blob;
+}
+async function loadPublishCoverForLang(project, lang, request, coverRequest) {
+  const coverInput = document.getElementById('publishCover');
+  if (coverInput) coverInput.value = '';
+  clearPublishCoverPreview();
+  const coverStatus = document.getElementById('publishCoverStatus');
+  if (coverStatus) coverStatus.textContent = '';
+  try {
+    const langQuery = lang && lang !== 'zh' ? ('&lang=' + encodeURIComponent(lang)) : '';
+    const response = await fetch('/api/publish/cover?project=' + encodeURIComponent(project) + langQuery, { cache: 'no-store' });
+    if (response.ok) {
+      const data = await response.json();
+      if (request === publishRequest && coverRequest === publishCoverRequest && data?.coverUrl) {
+        publishGeneratedCoverUrl = data.coverUrl;
+        showPublishCoverPreview(data.coverUrl, { downloadName: data.fileName || 'cover.jpg' });
+        if (coverStatus) {
+          coverStatus.textContent = data.isFallback
+            ? '当前语言尚未单独生成封面，默认复用中文封面。'
+            : '已载入当前工程保存的 AI 封面。';
+        }
+      }
+    }
+  } catch {}
+}
+
+async function loadPublishCaptionsForZh(project, request, captionRequest) {
+  const captionFileInput = document.getElementById('publishCaptionFile');
+  if (captionFileInput) captionFileInput.value = '';
+  const captions = document.getElementById('publishCaptions');
+  if (captions) captions.value = '';
+  try {
+    const response = await fetch('/public/' + encodeURIComponent(project) + '/captions/captions.srt', { cache: 'no-store' });
+    if (response.ok) {
+      const text = await response.text();
+      if (request === publishRequest) {
+        publishLangCaptions.zh = text;
+        if (captionRequest === publishCaptionRequest && publishActiveLang === 'zh' && captions) {
+          captions.value = text;
+        }
+        refreshYoutubeBundleSummary();
+      }
+    }
+  } catch {}
+}
+
+async function loadPublishCopyFromServer(project, request) {
+  try {
+    const response = await fetch('/api/publish/copy?project=' + encodeURIComponent(project), { cache: 'no-store' });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (request !== publishRequest || activeProjectId !== project) return;
+    const serverCopy = data?.copy || {};
+    let changedActive = false;
+    for (const code of ['zh', 'en', 'ja']) {
+      const remote = serverCopy[code] && typeof serverCopy[code] === 'object' ? serverCopy[code] : {};
+      const local = publishLangDrafts[code] && typeof publishLangDrafts[code] === 'object' ? publishLangDrafts[code] : {};
+      const remoteHas = hasDraftContent(remote);
+      const localHas = hasDraftContent(local);
+      if (remoteHas) {
+        const remoteTs = Date.parse(remote.updatedAt || '') || 0;
+        const localTs = Date.parse(local.updatedAt || '') || 0;
+        if (!localHas || remoteTs >= localTs) {
+          publishLangDrafts[code] = {
+            title: remote.title || '',
+            description: remote.description || '',
+            tags: remote.tags || '',
+            coverKeywords: remote.coverKeywords || '',
+            updatedAt: remote.updatedAt || local.updatedAt || '',
+          };
+          writeLocalPublishDraft(project, code, publishLangDrafts[code]);
+          if (code === publishActiveLang) changedActive = true;
+        }
+      } else if (localHas) {
+        // 若仅有浏览器旧缓存而服务端尚未保存，自动补存到工程目录
+        void savePublishDraftToServer(project, code, local);
+      }
+    }
+    if (changedActive) {
+      applyPublishDraftToForm(publishActiveLang);
+    }
+    refreshYoutubeBundleSummary();
+  } catch {}
+}
+
 async function loadPublishProject() {
   const project = activeProjectId;
   const request = ++publishRequest;
+  const captionRequest = ++publishCaptionRequest;
+  const coverRequest = ++publishCoverRequest;
+  publishActiveLang = 'zh';
+  publishLangCaptions = { zh: '', en: '', ja: '' };
+  publishLangAudio = { zh: false, en: false, ja: false };
+  restoreYoutubePublishLangSelection(project);
+  setPublishTranslateBanner('', { visible: false });
   restoreYoutubeUpload(project);
-  let draft = {};
-  try { draft = JSON.parse(localStorage.getItem('whyvideo_publish_' + project) || '{}'); } catch {}
-  document.getElementById('publishTitle').value = draft.title || '';
-  document.getElementById('publishDescription').value = draft.description || '';
-  document.getElementById('publishTags').value = draft.tags || '';
+  publishLangDrafts = {
+    zh: readLocalPublishDraft(project, 'zh'),
+    en: readLocalPublishDraft(project, 'en'),
+    ja: readLocalPublishDraft(project, 'ja'),
+  };
+  updatePublishLanguageUi('zh');
+  applyPublishDraftToForm('zh');
+  refreshYoutubeBundleSummary();
+  publishResolvedVideo = { project: '', url: '' };
   const video = document.getElementById('publishVideo');
   const status = document.getElementById('publishVideoStatus');
-  video.src = '/output/' + encodeURIComponent(project) + '/final_video_1080p.mp4';
+  video.onloadedmetadata = null;
+  video.onerror = null;
+  video.removeAttribute?.('src');
+  video.load?.();
   status.textContent = '正在查找当前工程的最终成片…';
-  video.onloadedmetadata = () => { status.textContent = '已载入当前工程的最终成片。'; };
-  video.onerror = () => { status.textContent = '未找到可播放的最终成片，请先在视觉分镜台完成最终渲染。'; };
-  document.getElementById('publishCover').value = '';
-  document.getElementById('publishCoverPreview').classList.add('hidden');
-  const captions = document.getElementById('publishCaptions');
-  captions.value = '';
+  const videoPromise = (async () => {
+    try {
+      const response = await fetch('/api/publish/video?project=' + encodeURIComponent(project), { cache: 'no-store' });
+      if (response.ok) {
+        const data = await response.json();
+        if (request === publishRequest) {
+          if (data?.videoUrl) {
+            publishResolvedVideo = { project, url: data.videoUrl };
+            publishLangAudio.zh = true;
+            refreshYoutubeBundleSummary();
+            video.onloadedmetadata = () => {
+              if (request === publishRequest) {
+                status.textContent = '已载入当前工程的最终成片' + (data.fileName ? '（' + data.fileName + '）' : '') + '。';
+              }
+            };
+            video.onerror = () => {
+              if (request === publishRequest) {
+                status.textContent = '未找到可播放的最终成片，请先在视觉分镜台完成最终渲染。';
+              }
+            };
+            video.src = data.videoUrl;
+            return;
+          }
+          status.textContent = '未找到可播放的最终成片，请先在视觉分镜台完成最终渲染。';
+          return;
+        }
+      }
+    } catch {}
+    if (request === publishRequest) {
+      status.textContent = '未找到可播放的最终成片，请先在视觉分镜台完成最终渲染。';
+    }
+  })();
+  const captionsPromise = loadPublishCaptionsForZh(project, request, captionRequest);
+  const coverPromise = loadPublishCoverForLang(project, 'zh', request, coverRequest);
+  await Promise.all([
+    videoPromise,
+    captionsPromise,
+    coverPromise,
+    loadPublishCopyFromServer(project, request),
+    typeof loadPublishHistory === 'function' ? loadPublishHistory(project, request) : Promise.resolve(),
+    loadEnglishDubState(project, request, 'en', { hydrateOnly: true }),
+    loadEnglishDubState(project, request, 'ja', { hydrateOnly: true }),
+  ]);
+}
+
+async function switchPublishLanguage(lang, { skipSaveCurrent = false, keepBanner = false } = {}) {
+  const targetLang = ['zh', 'en', 'ja'].includes(lang) ? lang : 'zh';
+  const project = activeProjectId;
+  if (!skipSaveCurrent) {
+    captureCurrentPublishFormToDraft(project, publishActiveLang);
+    const curSrt = document.getElementById('publishCaptions')?.value;
+    if (typeof curSrt === 'string') {
+      publishLangCaptions[publishActiveLang] = curSrt;
+    }
+  }
+  publishActiveLang = targetLang;
+  if (!keepBanner) {
+    setPublishTranslateBanner('', { visible: false });
+  }
+  updatePublishLanguageUi(targetLang);
+  applyPublishDraftToForm(targetLang);
+  const request = publishRequest;
+  const captionRequest = ++publishCaptionRequest;
+  const coverRequest = ++publishCoverRequest;
+  const coverPromise = loadPublishCoverForLang(project, targetLang, request, coverRequest);
+  if (targetLang === 'zh') {
+    stopEnglishDubPolling();
+    const captions = document.getElementById('publishCaptions');
+    if (publishLangCaptions.zh && captions) {
+      captions.value = publishLangCaptions.zh;
+      refreshYoutubeBundleSummary();
+      await coverPromise;
+    } else {
+      await Promise.all([coverPromise, loadPublishCaptionsForZh(project, request, captionRequest)]);
+    }
+  } else {
+    const captionFileInput = document.getElementById('publishCaptionFile');
+    if (captionFileInput) captionFileInput.value = '';
+    const captions = document.getElementById('publishCaptions');
+    if (captions) captions.value = publishLangCaptions[targetLang] || '';
+    await Promise.all([coverPromise, loadEnglishDubState(project, request, targetLang, { hydrateOnly: false })]);
+  }
+}
+
+async function savePublishDraft() {
+  const project = activeProjectId;
+  const lang = publishActiveLang;
+  const draft = captureCurrentPublishFormToDraft(project, lang);
   try {
-    const response = await fetch('/public/' + encodeURIComponent(project) + '/captions/captions.srt');
-    if (response.ok) { const text = await response.text(); if (request === publishRequest) captions.value = text; }
+    await fetch('/api/publish/copy?project=' + encodeURIComponent(project), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lang, ...draft }),
+    });
   } catch {}
+  showToast('已保存当前语言（' + (PUBLISH_LANG_META[lang]?.label || lang) + '）的发布资料');
 }
-function savePublishDraft() {
-  localStorage.setItem('whyvideo_publish_' + activeProjectId, JSON.stringify({title: document.getElementById('publishTitle').value, description: document.getElementById('publishDescription').value, tags: document.getElementById('publishTags').value}));
-  showToast('发布资料已保存到此浏览器');
+
+async function translatePublishToLanguage(targetLang) {
+  if (!['en', 'ja'].includes(targetLang)) return;
+  const project = activeProjectId;
+  const zhDraft = captureCurrentPublishFormToDraft(project, 'zh');
+  const langLabel = targetLang === 'ja' ? '日语 (日本語)' : '英语 (English)';
+  const enBtn = document.getElementById('publishTranslateToEnBtn');
+  const jaBtn = document.getElementById('publishTranslateToJaBtn');
+  if (enBtn) enBtn.disabled = true;
+  if (jaBtn) jaBtn.disabled = true;
+
+  await switchPublishLanguage(targetLang, { skipSaveCurrent: true, keepBanner: true });
+  setPublishTranslateBanner('⏳ 正在将中文标题、简介、标签翻译为' + langLabel + '，请稍候…', { visible: true, tone: 'info' });
+
+  try {
+    const res = await fetch('/api/publish/translate-copy?project=' + encodeURIComponent(project), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetLang, ...zhDraft }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || '翻译失败');
+    if (project !== activeProjectId) return;
+    const translated = data?.data || {};
+    publishLangDrafts[targetLang] = {
+      title: translated.title || '',
+      description: translated.description || '',
+      tags: translated.tags || '',
+      coverKeywords: translated.coverKeywords || zhDraft.coverKeywords || '',
+    };
+    try {
+      localStorage.setItem(getPublishStorageKey(project, targetLang), JSON.stringify(publishLangDrafts[targetLang]));
+    } catch {}
+    if (publishActiveLang === targetLang) {
+      applyPublishDraftToForm(targetLang);
+    }
+    setPublishTranslateBanner(
+      '✅ 已完成' + langLabel + '标题、简介、标签翻译并填入当前界面（如需外语配音与同步字幕，请前往第二步「视觉分镜台 → 🌐 外语配音」生成）。',
+      { visible: true, tone: 'success' }
+    );
+    if (typeof showToast === 'function') showToast('已完成' + langLabel + '发布资料翻译');
+  } catch (err) {
+    if (project === activeProjectId) {
+      setPublishTranslateBanner('❌ 翻译失败：' + err.message, { visible: true, tone: 'error' });
+    }
+  } finally {
+    if (enBtn) enBtn.disabled = false;
+    if (jaBtn) jaBtn.disabled = false;
+  }
 }
+
 function downloadPublishCaptions() {
-  const url = URL.createObjectURL(new Blob([document.getElementById('publishCaptions').value], {type:'application/x-subrip'}));
-  const a = document.createElement('a'); a.href = url; a.download = 'captions.srt'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const content = document.getElementById('publishCaptions')?.value || '';
+  const url = URL.createObjectURL(new Blob([content], { type: 'application/x-subrip;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = publishActiveLang === 'zh'
+    ? 'captions.srt'
+    : (englishDubCurrentFileNames.srt || (activeProjectId + '_' + publishActiveLang + '.srt'));
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 document.getElementById('publishCover').addEventListener('change', function () {
-  const preview = document.getElementById('publishCoverPreview');
-  if (preview.dataset.url) URL.revokeObjectURL(preview.dataset.url);
-  if (!this.files[0]) { preview.classList.add('hidden'); return; }
-  preview.dataset.url = URL.createObjectURL(this.files[0]); preview.src = preview.dataset.url; preview.classList.remove('hidden');
+  const coverRequest = ++publishCoverRequest;
+  const project = activeProjectId;
+  const lang = publishActiveLang;
+  publishGeneratedCoverUrl = '';
+  const coverStatus = document.getElementById('publishCoverStatus');
+  const file = this.files[0];
+  if (!file) {
+    clearPublishCoverPreview();
+    if (coverStatus) coverStatus.textContent = '';
+    return;
+  }
+  showPublishCoverPreview(URL.createObjectURL(file), { isBlob: true, downloadName: file.name || 'cover.jpg' });
+  if (coverStatus) coverStatus.textContent = '正在保存封面到当前工程…';
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const response = await fetch('/api/publish/cover?project=' + encodeURIComponent(project), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lang, dataUrl: reader.result }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '保存封面失败');
+      if (project !== activeProjectId || coverRequest !== publishCoverRequest) return;
+      publishGeneratedCoverUrl = data.coverUrl;
+      showPublishCoverPreview(data.coverUrl, { downloadName: data.fileName || 'cover.jpg' });
+      if (coverStatus) coverStatus.textContent = '已保存本地封面到当前工程，切换相簿或刷新后仍可查看。';
+    } catch (err) {
+      if (project === activeProjectId && coverRequest === publishCoverRequest && coverStatus) {
+        coverStatus.textContent = '已选择本地封面（仅当前页面有效：' + err.message + '）。';
+      }
+    }
+  };
+  reader.readAsDataURL(file);
 });
+async function generatePublishCover() {
+  const kwInput = document.getElementById('publishCoverKeywords');
+  const statusEl = document.getElementById('publishCoverStatus');
+  const btn = document.getElementById('publishCoverGenerateBtn');
+  const keywords = (kwInput?.value || '').trim();
+  if (!keywords) {
+    if (statusEl) statusEl.textContent = '请先输入封面关键词。';
+    kwInput?.focus?.();
+    return;
+  }
+  const project = activeProjectId;
+  const coverRequest = ++publishCoverRequest;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '正在生成…';
+  }
+  if (statusEl) statusEl.textContent = '正在调用生图模型生成 16:9 封面…';
+  try {
+    const title = (document.getElementById('publishTitle')?.value || '').trim();
+    const coverBody = publishActiveLang === 'zh' ? { keywords, title } : { keywords, title, lang: publishActiveLang };
+    const response = await fetch('/api/publish/generate-cover?project=' + encodeURIComponent(project), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(coverBody),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '生成封面失败');
+    if (project !== activeProjectId || coverRequest !== publishCoverRequest) {
+      showToast('工程已切换或封面已变更，生成结果未覆盖');
+      return;
+    }
+    const coverInput = document.getElementById('publishCover');
+    if (coverInput) coverInput.value = '';
+    publishGeneratedCoverUrl = data.coverUrl;
+    showPublishCoverPreview(data.coverUrl, { downloadName: data.fileName || 'cover.jpg' });
+    if (statusEl) {
+      statusEl.textContent = '已生成 AI 封面（模型：' + (data.model || '默认生图模型') + '），上传视频时会一并提交。';
+    }
+    showToast('AI 视频封面已生成');
+  } catch (err) {
+    if (statusEl) statusEl.textContent = '生成失败：' + err.message;
+    alert(err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '✨ AI 生成封面';
+    }
+  }
+}
 
 async function generatePublishCopy() {
   const button = document.getElementById('publishGenerate');
   const project = activeProjectId;
+  const lang = publishActiveLang;
   button.disabled = true; button.textContent = '正在生成…';
   try {
-    const response = await fetch('/api/publish/generate?project=' + encodeURIComponent(project), {method:'POST'});
+    const fetchOpts = lang === 'zh'
+      ? { method: 'POST' }
+      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang }) };
+    const response = await fetch('/api/publish/generate?project=' + encodeURIComponent(project), fetchOpts);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '生成失败');
-    if (project !== activeProjectId) { showToast('工程已切换，生成结果未应用'); return; }
+    if (project !== activeProjectId || lang !== publishActiveLang) { showToast('工程或语言已切换，生成结果未应用'); return; }
     document.getElementById('publishTitle').value = data.title;
     document.getElementById('publishDescription').value = data.description;
     document.getElementById('publishTags').value = data.tags.join(', ');
-    showToast('已生成标题、简介和标签，请检查后保存草稿');
+    captureCurrentPublishFormToDraft(project, lang);
+    showToast('已生成标题、简介和标签，请检查后保存');
   } catch (err) { alert(err.message); }
   finally { button.disabled = false; button.textContent = '✨ AI 生成发布资料'; }
 }
 document.getElementById('publishCaptionFile').addEventListener('change', async function() {
   const file = this.files[0]; if (!file) return;
   const project = activeProjectId;
+  const lang = publishActiveLang;
+  const captionRequest = ++publishCaptionRequest;
   const text = await file.text();
-  if (project === activeProjectId) { document.getElementById('publishCaptions').value = text; showToast('已载入本地字幕，可编辑并下载'); }
+  if (project === activeProjectId && captionRequest === publishCaptionRequest && lang === publishActiveLang) {
+    document.getElementById('publishCaptions').value = text;
+    publishLangCaptions[lang] = text;
+    refreshYoutubeBundleSummary();
+    showToast('已载入本地 SRT 字幕，可编辑、下载或在上传 YouTube 时一并提交');
+  }
 });
-const YOUTUBE_TOKEN_KEY = 'whyvideo_youtube_access_token';
-let youtubeAccessToken = '';
-let youtubeCheckVersion = 0;
-function setYoutubeStatus(state, message) {
-  const badge = document.getElementById('youtubeSettingsButton');
-  const status = document.getElementById('youtubeSettingsStatus');
-  const summary = document.getElementById('youtubeConnectionStatus');
-  const button = document.getElementById('youtubeConnect');
-  badge.textContent = state === 'connected' ? '🟢 YouTube · 已连接' : state === 'checking' ? '⏳ YouTube · 验证中' : state === 'expired' ? '🟠 YouTube · 需重新授权' : '⚙️ YouTube · 未连接';
-  badge.className = 'px-4 py-2 rounded-lg border ' + (state === 'connected' ? 'bg-emerald-950 border-emerald-500 text-emerald-300' : 'bg-gray-800 border-gray-600');
-  status.textContent = message;
-  summary.textContent = message;
-  button.textContent = state === 'connected' ? '重新验证' : '验证并连接';
-}
-function openYoutubeSettings() { document.getElementById('youtubeSettings').classList.remove('hidden'); }
-function closeYoutubeSettings() { document.getElementById('youtubeSettings').classList.add('hidden'); }
-async function connectYoutube() {
-  const input = document.getElementById('youtubeToken');
-  const button = document.getElementById('youtubeConnect');
-  const token = input.value.trim();
-  if (!token) { setYoutubeStatus('disconnected', '请输入 OAuth 访问令牌'); return; }
-  const version = ++youtubeCheckVersion;
-  button.disabled = true; setYoutubeStatus('checking', '正在验证 YouTube 频道…');
-  try {
-    const response = await fetch('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true', {headers:{Authorization:'Bearer ' + token}});
-    const data = await response.json();
-    if (version !== youtubeCheckVersion) return;
-    if (!response.ok) {
-      if (response.status === 401) { youtubeAccessToken = ''; setYoutubeStatus('expired', '令牌无效或已过期，请重新获取后验证。'); return; }
-      const reasons = (data.error?.errors || []).map(item => item.reason);
-      if (reasons.some(reason => /quotaExceeded|dailyLimitExceeded|rateLimitExceeded/i.test(reason)) || /quota/i.test(data.error?.message || '')) {
-        setYoutubeStatus('disconnected', 'YouTube API 配额已用尽。OAuth Playground 默认使用共享项目；请使用自己的 Google Cloud OAuth 凭据重新授权，或等待配额恢复。');
-        return;
-      }
-      throw new Error((data.error?.message || '验证失败').replace(/<[^>]*>/g, ''));
-    }
-    const channel = data.items?.[0];
-    if (!channel) throw new Error('未找到频道，请检查账号及授权范围');
-    try { localStorage.setItem(YOUTUBE_TOKEN_KEY, token); }
-    catch { youtubeAccessToken = ''; setYoutubeStatus('disconnected', '无法保存到浏览器，请检查浏览器存储设置。'); return; }
-    youtubeAccessToken = token;
-    setYoutubeStatus('connected', '已连接频道：' + channel.snippet.title);
-  } catch (err) {
-    if (version === youtubeCheckVersion) { youtubeAccessToken = ''; setYoutubeStatus('disconnected', '验证失败：' + err.message + '。请检查网络或授权后重试。'); }
-  } finally { if (version === youtubeCheckVersion) button.disabled = false; }
-}
-function disconnectYoutube() {
-  ++youtubeCheckVersion;
-  youtubeAccessToken = ''; localStorage.removeItem(YOUTUBE_TOKEN_KEY);
-  document.getElementById('youtubeToken').value = '';
-  document.getElementById('youtubeConnect').disabled = false;
-  setYoutubeStatus('disconnected', '已断开连接并删除此浏览器中保存的令牌。');
-}
-try {
-  const savedYoutubeToken = localStorage.getItem(YOUTUBE_TOKEN_KEY);
-  if (savedYoutubeToken) { document.getElementById('youtubeToken').value = savedYoutubeToken; void connectYoutube(); }
-} catch { setYoutubeStatus('disconnected', '无法读取浏览器保存的令牌。'); }
-
-let youtubeUploadBusy = false;
-var youtubeAssetVideo = null;
-function restoreYoutubeUpload(project) {
-  try {
-    const record = JSON.parse(sessionStorage.getItem('whyvideo_uploaded_' + project) || 'null');
-    youtubeAssetVideo = record ? {...record, project, cover:null, captions:'', language:''} : null;
-    const link = document.getElementById('youtubeVideoLink');
-    const retry = document.getElementById('youtubeRetryAssets');
-    if (record) { showYoutubeVideo(record.videoId); uploadMessage('本次浏览器会话已有上传记录。'); } else { link.classList.add('hidden'); uploadMessage(''); }
-    retry.classList.toggle('hidden', !record || (record.coverDone && record.captionsDone));
-  } catch {}
-}
-function youtubeHeaders() { return {Authorization: 'Bearer ' + youtubeAccessToken}; }
-async function youtubeError(response) {
-  let data; try { data = await response.json(); } catch {}
-  const reason = data?.error?.errors?.[0]?.reason || '';
-  if (response.status === 401) return '令牌已失效，请重新授权并连接。';
-  if (reason === 'insufficientPermissions' || response.status === 403 && /scope|permission|insufficient/i.test(data?.error?.message || '')) return '授权权限不足：请重新获取带 youtube.force-ssl 权限的令牌。';
-  return (data?.error?.message || ('请求失败（HTTP ' + response.status + '）')).replace(/<[^>]*>/g, '');
-}
-function uploadMessage(text) { document.getElementById('youtubeUploadStatus').textContent = text; }
-function setUploadBusy(busy) {
-  youtubeUploadBusy = busy;
-  document.getElementById('youtubeUploadButton').disabled = busy;
-  document.getElementById('youtubeRetryAssets').disabled = busy;
-}
-function showYoutubeVideo(videoId) {
-  const link = document.getElementById('youtubeVideoLink');
-  link.href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(videoId);
-  link.textContent = '打开已上传的视频'; link.classList.remove('hidden');
-}
-function sendYoutubeVideo(sessionUrl, file) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('PUT', sessionUrl);
-    xhr.setRequestHeader('Authorization', 'Bearer ' + youtubeAccessToken);
-    xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
-    xhr.upload.onprogress = event => { if (event.lengthComputable) uploadMessage('视频上传中：' + Math.round(event.loaded / event.total * 100) + '%'); };
-    xhr.onload = () => {
-      let data; try { data = JSON.parse(xhr.responseText); } catch {}
-      if (xhr.status >= 200 && xhr.status < 300 && data?.id) resolve(data.id);
-      else reject(new Error((data?.error?.message || ('上传结果不明确（HTTP ' + xhr.status + '）')).replace(/<[^>]*>/g, '')));
-    };
-    xhr.onerror = () => reject(new Error('网络中断，上传结果可能尚未确认。请先检查 YouTube Studio，避免重复上传。'));
-    xhr.send(file);
+document.getElementById('publishForeignCaptionFile')?.addEventListener?.('change', async function() {
+  const file = this.files[0]; if (!file) return;
+  const project = activeProjectId;
+  const lang = publishActiveLang;
+  if (lang === 'zh') return;
+  const captionRequest = ++publishCaptionRequest;
+  const text = await file.text();
+  if (project === activeProjectId && captionRequest === publishCaptionRequest && lang === publishActiveLang) {
+    document.getElementById('publishCaptions').value = text;
+    publishLangCaptions[lang] = text;
+    refreshYoutubeBundleSummary();
+    await savePublishCurrentSrt();
+  }
+});
+for (const fieldId of ['publishTitle', 'publishDescription', 'publishTags', 'publishCoverKeywords']) {
+  document.getElementById(fieldId)?.addEventListener?.('input', () => {
+    captureCurrentPublishFormToDraft(activeProjectId, publishActiveLang);
   });
 }
-async function uploadYoutubeVideo() {
-  if (youtubeUploadBusy) return;
-  const project = activeProjectId;
-  const title = document.getElementById('publishTitle').value.trim();
-  const description = document.getElementById('publishDescription').value.trim();
-  const tags = document.getElementById('publishTags').value.split(/[,，\n]/).map(tag => tag.trim()).filter(Boolean);
-  const tagsLength = tags.map(tag => tag.includes(' ') ? '"' + tag + '"' : tag).join(',').length;
-  const audience = document.getElementById('youtubeAudience').value;
-  const privacy = document.getElementById('youtubePrivacy').value;
-  if (!youtubeAccessToken) { uploadMessage('请先连接具有上传权限的 YouTube 账号。'); return; }
-  if (!title) { uploadMessage('请先填写视频标题。'); return; }
-  if (tagsLength > 500) { uploadMessage('标签总长度超过 YouTube 的 500 字符限制，请删减。'); return; }
-  if (!audience) { uploadMessage('请选择视频是否专为儿童制作。'); return; }
-  if (youtubeAssetVideo && youtubeAssetVideo.project === project && !confirm('本工程已有上传记录。继续会创建一个新的视频和新链接，确定继续吗？')) return;
-  if (!confirm('即将把视频上传到已连接的 YouTube 频道，可见范围为「' + ({private:'私密',unlisted:'不公开',public:'公开'}[privacy]) + '」。确认上传吗？')) return;
-  setUploadBusy(true);
-  try {
-    uploadMessage('正在准备视频文件…');
-    let file = document.getElementById('youtubeVideoFile').files[0];
-    if (!file) {
-      const response = await fetch('/output/' + encodeURIComponent(project) + '/final_video_1080p.mp4');
-      if (!response.ok) throw new Error('未找到工程成片，请先渲染或选择视频文件。');
-      file = await response.blob();
-    }
-    if (!file.size) throw new Error('视频文件为空。');
-    const cover = document.getElementById('publishCover').files[0] || null;
-    const captions = document.getElementById('publishCaptions').value.trim();
-    const language = document.getElementById('youtubeCaptionLanguage').value.trim();
-    if (captions && !language) throw new Error('请填写字幕语言代码。');
-    uploadMessage('正在创建 YouTube 上传任务…');
-    const response = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
-      method:'POST', headers:{...youtubeHeaders(),'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':file.type || 'video/mp4','X-Upload-Content-Length':String(file.size)},
-      body: JSON.stringify({snippet:{title,description,tags,categoryId:'27'},status:{privacyStatus:privacy,selfDeclaredMadeForKids:audience==='yes'}})
-    });
-    if (!response.ok) throw new Error(await youtubeError(response));
-    const location = response.headers.get('Location');
-    if (!location || new URL(location).hostname !== 'www.googleapis.com') throw new Error('无法取得可信的 YouTube 上传地址。');
-    uploadMessage('开始上传视频…');
-    const videoId = await sendYoutubeVideo(location, file);
-    youtubeAssetVideo = {project, videoId, cover, captions, language, coverDone:!cover, captionsDone:!captions};
-    sessionStorage.setItem('whyvideo_uploaded_' + project, JSON.stringify({videoId,coverDone:!cover,captionsDone:!captions}));
-    showYoutubeVideo(videoId);
-    if (activeProjectId !== project) { uploadMessage('视频已上传，工程已切换；请回到原工程继续上传封面和字幕。'); return; }
-    await uploadYoutubeAssets();
-  } catch (err) { uploadMessage('上传失败：' + err.message); }
-  finally { setUploadBusy(false); }
-}
-async function uploadYoutubeAssets() {
-  const job = youtubeAssetVideo;
-  const failures = [];
-  if (!job.coverDone && job.cover) {
-    try {
-      uploadMessage('视频已上传，正在上传封面…');
-      const r = await fetch('https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=' + encodeURIComponent(job.videoId) + '&uploadType=media', {method:'POST',headers:{...youtubeHeaders(),'Content-Type':job.cover.type || 'image/jpeg'},body:job.cover});
-      if (!r.ok) throw new Error(await youtubeError(r)); job.coverDone = true;
-    } catch (err) { failures.push('封面：' + err.message); }
-  }
-  if (!job.captionsDone && job.captions) {
-    try {
-      uploadMessage('视频已上传，正在上传字幕…');
-      const boundary = 'whyvideo_' + Math.random().toString(36).slice(2);
-      const meta = JSON.stringify({snippet:{videoId:job.videoId,language:job.language,name:'中文字幕',isDraft:false}});
-      const body = new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+meta+'\r\n--'+boundary+'\r\nContent-Type: application/octet-stream\r\n\r\n',job.captions,'\r\n--'+boundary+'--\r\n']);
-      const r = await fetch('https://www.googleapis.com/upload/youtube/v3/captions?part=snippet&uploadType=multipart', {method:'POST',headers:{...youtubeHeaders(),'Content-Type':'multipart/related; boundary='+boundary},body});
-      if (!r.ok) throw new Error(await youtubeError(r)); job.captionsDone = true;
-    } catch (err) { failures.push('字幕：' + err.message); }
-  }
-  sessionStorage.setItem('whyvideo_uploaded_' + job.project, JSON.stringify({videoId:job.videoId,coverDone:job.coverDone,captionsDone:job.captionsDone}));
-  document.getElementById('youtubeRetryAssets').classList.toggle('hidden', job.coverDone && job.captionsDone);
-  uploadMessage(failures.length ? '视频已上传；' + failures.join('；') + '。可重试失败项目。' : '视频及所选封面、字幕已上传。YouTube 仍可能需要时间处理视频。');
-}
-async function retryYoutubeAssets() {
-  if (youtubeUploadBusy || !youtubeAssetVideo || youtubeAssetVideo.project !== activeProjectId) return;
-  if (!youtubeAccessToken) { uploadMessage('请先连接 YouTube 账号。'); return; }
-  youtubeAssetVideo.cover = document.getElementById('publishCover').files[0] || youtubeAssetVideo.cover;
-  youtubeAssetVideo.captions = document.getElementById('publishCaptions').value.trim() || youtubeAssetVideo.captions;
-  youtubeAssetVideo.language = document.getElementById('youtubeCaptionLanguage').value.trim();
-  if ((!youtubeAssetVideo.coverDone && !youtubeAssetVideo.cover) || (!youtubeAssetVideo.captionsDone && (!youtubeAssetVideo.captions || !youtubeAssetVideo.language))) { uploadMessage('请重新选择封面或填写字幕及语言，再重试。'); return; }
-  setUploadBusy(true);
-  try { await uploadYoutubeAssets(); } finally { setUploadBusy(false); }
-}
+document.getElementById('publishCaptions')?.addEventListener?.('input', function() {
+  publishLangCaptions[publishActiveLang] = this.value || '';
+  refreshYoutubeBundleSummary();
+});
 
 let publishPromptProject = null;
-async function openPublishPrompt() {
-  const project = activeProjectId; publishPromptProject = project;
+async function openPublishAiSettings() {
+  const project = activeProjectId;
+  publishPromptProject = project;
   document.getElementById('publishPromptModal').classList.remove('hidden');
-  document.getElementById('publishPromptStatus').textContent = '正在读取提示词…';
-  try { const res = await fetch('/api/publish/prompt?project=' + encodeURIComponent(project)); const data = await res.json(); if (!res.ok) throw new Error(data.error); if (publishPromptProject !== project) return; document.getElementById('publishPrompt').value = data.prompt; document.getElementById('publishPromptStatus').textContent = ''; } catch (err) { document.getElementById('publishPromptStatus').textContent = '读取失败：' + err.message; }
+  document.getElementById('publishPromptStatus').textContent = '正在读取发布台 AI 设置…';
+  if (typeof loadOpenRouterModels === 'function') void loadOpenRouterModels();
+  if (typeof loadOpenRouterImageModels === 'function') void loadOpenRouterImageModels();
+  try {
+    const res = await fetch('/api/publish/ai-settings?project=' + encodeURIComponent(project), { cache: 'no-store' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '读取失败');
+    if (publishPromptProject !== project) return;
+    const trInput = document.getElementById('publishTranslateModelInput');
+    if (trInput) {
+      trInput.value = data.translateModel || '';
+      trInput.placeholder = '留空默认：' + (data.fallbackTranslateModel || 'deepseek/deepseek-chat');
+    }
+    const cvInput = document.getElementById('publishCoverModelInput');
+    if (cvInput) {
+      cvInput.value = data.coverModel || '';
+      cvInput.placeholder = '留空默认：' + (data.fallbackCoverModel || 'black-forest-labs/flux-3-image');
+    }
+    document.getElementById('publishPrompt').value = data.prompt || '';
+    const cpEl = document.getElementById('publishCoverPrompt');
+    if (cpEl) cpEl.value = data.coverPrompt || '';
+    document.getElementById('publishPromptStatus').textContent = '';
+  } catch (err) {
+    document.getElementById('publishPromptStatus').textContent = '读取失败：' + err.message;
+  }
 }
+async function openPublishPrompt() { return await openPublishAiSettings(); }
 function closePublishPrompt() { document.getElementById('publishPromptModal').classList.add('hidden'); publishPromptProject = null; }
-async function savePublishPrompt(reset) {
-  const project = publishPromptProject; if (!project || project !== activeProjectId) { document.getElementById('publishPromptStatus').textContent = '工程已切换，请关闭后重新打开。'; return; }
-  const status = document.getElementById('publishPromptStatus'); status.textContent = '正在保存…';
-  try { const res = await fetch('/api/publish/prompt?project=' + encodeURIComponent(project), {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(reset ? {reset:true} : {prompt:document.getElementById('publishPrompt').value})}); const data = await res.json(); if (!res.ok) throw new Error(data.error); if (publishPromptProject !== project) return; document.getElementById('publishPrompt').value = data.prompt; status.textContent = reset ? '已恢复默认提示词。' : '提示词已保存到当前工程。'; } catch (err) { status.textContent = '保存失败：' + err.message; }
+async function savePublishAiSettings(reset) {
+  const project = publishPromptProject;
+  if (!project || project !== activeProjectId) {
+    document.getElementById('publishPromptStatus').textContent = '工程已切换，请关闭后重新打开。';
+    return;
+  }
+  const status = document.getElementById('publishPromptStatus');
+  status.textContent = '正在保存…';
+  try {
+    const body = reset
+      ? { reset: true }
+      : {
+          translateModel: (document.getElementById('publishTranslateModelInput')?.value || '').trim(),
+          coverModel: (document.getElementById('publishCoverModelInput')?.value || '').trim(),
+          prompt: document.getElementById('publishPrompt').value,
+          coverPrompt: document.getElementById('publishCoverPrompt')?.value || '',
+        };
+    const res = await fetch('/api/publish/ai-settings?project=' + encodeURIComponent(project), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '保存失败');
+    if (publishPromptProject !== project) return;
+    document.getElementById('publishPrompt').value = data.prompt || '';
+    const cpEl = document.getElementById('publishCoverPrompt');
+    if (cpEl) cpEl.value = data.coverPrompt || '';
+    const globalTr = document.getElementById('currentTranslateModelInput');
+    if (globalTr && typeof data.translateModel === 'string' && data.translateModel) {
+      globalTr.value = data.translateModel;
+      if (typeof visualConfig === 'object' && visualConfig) visualConfig.translateModel = data.translateModel;
+      if (typeof updateModelHeaderBadges === 'function') updateModelHeaderBadges();
+    }
+    status.textContent = reset ? '已恢复默认提示词。' : '✅ 发布台模型与提示词设置已保存到当前工程。';
+    if (typeof showToast === 'function') showToast(reset ? '已恢复默认提示词' : '发布台 AI 设置已保存');
+  } catch (err) {
+    status.textContent = '保存失败：' + err.message;
+  }
 }
+async function savePublishPrompt(reset) { return await savePublishAiSettings(reset); }

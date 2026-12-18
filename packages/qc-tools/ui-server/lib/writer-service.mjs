@@ -3,7 +3,16 @@ import path from 'path';
 import { getPaths } from './config.mjs';
 import { getProjectTiming, recalculateTimelines, syncTableToManifest, recompileProject } from './project-store.mjs';
 import { buildVirtualChapterSections, getFinalScriptRawText, parseMarkdownToScriptSegments, createProjectFromScript } from './script-parser.mjs';
-import { extractJsonFromText, searchWriterTavily, fetchWriterTavilyResults, researchFactMaterials, callOpenRouterText } from './llm-gateway.mjs';
+import {
+  extractJsonFromText,
+  searchWriterTavily,
+  fetchWriterTavilyResults,
+  researchFactMaterials,
+  callOpenRouterText,
+  enrichMaterialsWithUrls,
+  extractManualSourceBlocks,
+  normalizeComparableUrl,
+} from './llm-gateway.mjs';
 import { renderWriterPrompt } from '../../writer-prompts.mjs';
 import { buildTimeLookup, scenesText } from '../../narration-timing.mjs';
 import {
@@ -411,8 +420,22 @@ export function getWriterEvidenceIds(section) {
 export async function extractWriterEvidence(projectId, stored, brief, materials, modelOptions) {
   const { projectDir } = getPaths(projectId);
   const { title } = brief;
-  const tavilyResults = await searchWriterTavily(brief.core_question || title, projectDir);
   let researchedMaterials = null;
+  let expandedUrls = [];
+  let failedUrls = [];
+
+  if (materials) {
+    const urlEnrichment = await enrichMaterialsWithUrls(materials, projectDir);
+    expandedUrls = urlEnrichment.expandedUrls;
+    failedUrls = urlEnrichment.failedUrls;
+    if (urlEnrichment.changed) {
+      materials = urlEnrichment.materials;
+      researchedMaterials = materials;
+      saveWriterProjectData(projectId, 'materials', materials);
+    }
+  }
+
+  const tavilyResults = await searchWriterTavily(brief.core_question || title, projectDir);
   if (!materials) {
     const scriptText = getFinalScriptRawText(stored.finalScript);
     if (scriptText.length > 50) {
@@ -424,21 +447,113 @@ export async function extractWriterEvidence(projectId, stored, brief, materials,
     }
   }
 
+  const manualBlocks = extractManualSourceBlocks(materials);
+  const manualPriorityHint = manualBlocks.length
+    ? '\n重要提示：【已有资料】中包含用户专门补充的链接来源（标记为「🔗 手动补充来源」），请务必提取其中与选题相关的核心事实主张并保留对应的 source_url，不要遗漏用户补充的资料。'
+    : '';
+
   const briefJson = JSON.stringify(brief, null, 2);
   const sys = renderWriterPrompt(projectDir, 'W3_evidence', { title, materials, brief_json: briefJson });
-  const user = `【视频题目】${title}\n【立项 Brief】\n${briefJson}\n\n【已有资料】\n${materials}\n\n【本次 Tavily 检索结果（摘要仍需原文核查）】\n${tavilyResults}\n\n只为可定位来源且输入内容直接支持的主张建卡。`;
-  const aiText = await callOpenRouterText(sys, user, { ...modelOptions, maxTokens: 3500 });
-  const parsedCards = extractJsonFromText(aiText);
-  if (!Array.isArray(parsedCards)) return { evidenceCards: parsedCards, researchedMaterials, aiText, pendingEvidenceCount: 0 };
+  const user = `【视频题目】${title}\n【立项 Brief】\n${briefJson}\n\n【已有资料】\n${materials}\n\n【本次 Tavily 检索结果（摘要仍需原文核查）】\n${tavilyResults}\n\n只为可定位来源且输入内容直接支持的主张建卡。${manualPriorityHint}`;
+  // Keep the response bounded and repeat the format contract even for custom prompts.
+  const outputContract = '\n\n【输出格式】仅输出完整 JSON 数组，最多 12 张卡，每张 evidence_summary 不超过 120 字。每项必须包含 evidence_id、claim_type、narrative_role（hook_contrast/foundation/conflict_ledger/foil_comparison 四选一）、evidence_summary、source_title、source_url、reliability。不要添加说明文字或外层对象；资料不足时返回 []，不得编造。';
+  let aiText;
+  let parsedCards = [];
+  let error = '';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const retryInstruction = attempt ? '\n上一次返回未能解析为有效证据卡，请重新从输入资料提取，最多输出 6 张卡，确保数组和字符串完整闭合。' : '';
+    aiText = await callOpenRouterText(sys, user + outputContract + retryInstruction, { ...modelOptions, maxTokens: 6000 });
+    const llmError = globalThis.__lastWriterLlmError;
+    // Network/authentication failures must not be disguised as JSON errors.
+    if (aiText === null) {
+      error = llmError || '证据卡模型请求失败，请重试';
+      break;
+    }
+    const parsed = extractJsonFromText(aiText);
+    const cards = Array.isArray(parsed) ? parsed
+      : [parsed?.evidenceCards, parsed?.evidence_cards, parsed?.cards].find(Array.isArray);
+    parsedCards = (cards || []).filter((card) => card && typeof card === 'object' && !Array.isArray(card)
+      && typeof card.evidence_summary === 'string' && card.evidence_summary.trim());
+    if (parsedCards.length) break;
+    if (Array.isArray(cards) && cards.length === 0) {
+      error = '模型未从当前资料中提取到证据卡，请补充支持具体事实的来源资料后重试';
+      break;
+    }
+    error = llmError || '模型返回的证据卡格式无效，自动重试后仍无法解析，请重试或更换模型';
+  }
+  if (!parsedCards.length) return { evidenceCards: [], researchedMaterials, expandedUrls, failedUrls, aiText, pendingEvidenceCount: 0, error };
   const suppliedText = `${briefJson}\n${materials}\n${tavilyResults}`;
   let pendingEvidenceCount = 0;
-  const evidenceCards = parsedCards.filter((card) => card && typeof card === 'object' && !Array.isArray(card))
-    .map((card, index) => {
-      const normalized = markWriterEvidencePending(card, suppliedText);
-      if (card.claim_type === 'verified_fact' && normalized.claim_type === 'unverified_fact') pendingEvidenceCount++;
-      return { ...normalized, evidence_id: `EV-${String(index + 1).padStart(3, '0')}` };
-    });
-  return { evidenceCards, researchedMaterials, aiText, pendingEvidenceCount };
+  const evidenceCards = parsedCards.map((card, index) => {
+    const normalized = markWriterEvidencePending(card, suppliedText);
+    if (normalized.claim_type === 'unverified_fact') pendingEvidenceCount++;
+    return { ...normalized, evidence_id: `EV-${String(index + 1).padStart(3, '0')}` };
+  });
+  return { evidenceCards, researchedMaterials, expandedUrls, failedUrls, aiText, pendingEvidenceCount };
+}
+
+export async function supplementEvidenceForManualUrls(projectId, brief, materials, existingCards = [], modelOptions = {}) {
+  const manualBlocks = extractManualSourceBlocks(materials);
+  if (!manualBlocks.length) return { evidenceCards: existingCards, addedCards: [] };
+
+  const coveredKeys = new Set(
+    (Array.isArray(existingCards) ? existingCards : [])
+      .map((card) => normalizeComparableUrl(card?.source_url))
+      .filter(Boolean)
+  );
+  const uncoveredBlocks = manualBlocks.filter((block) => !coveredKeys.has(block.normKey));
+  if (!uncoveredBlocks.length) return { evidenceCards: existingCards, addedCards: [] };
+
+  const { projectDir } = getPaths(projectId);
+  const title = brief?.title || projectId;
+  const briefJson = JSON.stringify(brief || {}, null, 2);
+  const uncoveredMaterials = uncoveredBlocks.map((b) => b.blockText).join('\n\n');
+  const maxNewCards = Math.min(6, Math.max(2, uncoveredBlocks.length * 2));
+  const sys = renderWriterPrompt(projectDir, 'W3_evidence', {
+    title,
+    materials: uncoveredMaterials,
+    brief_json: briefJson,
+  });
+  const user = `【视频题目】${title}\n【立项 Brief】\n${briefJson}\n\n【用户新补充的链接资料】\n${uncoveredMaterials}\n\n请仅针对上述【用户新补充的链接资料】提取与选题相关的核心事实证据卡（最多 ${maxNewCards} 张），每项必须包含 evidence_id、claim_type、evidence_summary（不超过 120 字）、source_title、source_url、reliability。仅输出完整 JSON 数组；若资料与选题无关则返回 []。`;
+  const aiText = await callOpenRouterText(sys, user, { ...modelOptions, maxTokens: 3000 });
+  if (!aiText) return { evidenceCards: existingCards, addedCards: [] };
+
+  const parsed = extractJsonFromText(aiText);
+  const rawCards = Array.isArray(parsed)
+    ? parsed
+    : [parsed?.evidenceCards, parsed?.evidence_cards, parsed?.cards].find(Array.isArray) || [];
+  const validRawCards = rawCards.filter(
+    (card) => card && typeof card === 'object' && !Array.isArray(card) && typeof card.evidence_summary === 'string' && card.evidence_summary.trim()
+  );
+  if (!validRawCards.length) return { evidenceCards: existingCards, addedCards: [] };
+
+  let maxNum = 0;
+  for (const card of existingCards) {
+    const m = String(card?.evidence_id || '').match(/(\d+)/);
+    if (m) maxNum = Math.max(maxNum, Number(m[1]));
+  }
+  if (!maxNum) maxNum = existingCards.length;
+
+  const addedCards = validRawCards.slice(0, maxNewCards).map((card, idx) => {
+    const normalized = markWriterEvidencePending(card, uncoveredMaterials);
+    return {
+      ...normalized,
+      evidence_id: `EV-${String(maxNum + idx + 1).padStart(3, '0')}`,
+    };
+  });
+
+  const merged = [...existingCards, ...addedCards];
+  saveWriterProjectData(projectId, 'evidenceCards', merged);
+  return { evidenceCards: merged, addedCards };
+}
+
+function textContainsNormalizedUrl(text, targetUrl) {
+  const targetKey = normalizeComparableUrl(targetUrl);
+  if (!targetKey || !text) return false;
+  for (const m of String(text).matchAll(/https?:\/\/[^\s<>")）\]]+/gi)) {
+    if (normalizeComparableUrl(m[0]) === targetKey) return true;
+  }
+  return false;
 }
 
 export function markWriterEvidencePending(card, suppliedText = null) {
@@ -450,7 +565,7 @@ export function markWriterEvidencePending(card, suppliedText = null) {
     const url = new URL(sourceUrl);
     validUrl = ['http:', 'https:'].includes(url.protocol) && Boolean(url.hostname);
   } catch (e) {}
-  if (validUrl && (suppliedText === null || suppliedText.includes(sourceUrl))) return card;
+  if (validUrl && (suppliedText === null || suppliedText.includes(sourceUrl) || textContainsNormalizedUrl(suppliedText, sourceUrl))) return card;
   return { ...card, claim_type: 'unverified_fact', reliability: 'low' };
 }
 
@@ -558,6 +673,48 @@ function splitIntoSentencesWithSeparators(text) {
   return tokens;
 }
 
+const EDITORIAL_META_COMMENTARY_PATTERNS = [
+  /(?:正式制作[前后时]|正式使用.{0,12}前|制作前必须补充)/,
+  /(?:现有(?:证据)?卡库|现有证据卡|本(?:次)?证据卡|(?:这|那)张证据卡|证据卡(?:中|里)?(?:没有|缺少|未提供)|补充(?:统计)?卡)/,
+  /(?:待核验原文|尚待核验原文|仍需核对原文|尚未依据原文|待补证|须补证|需补证|\[需要人工核查\]|\[需要人工决策\])/,
+  /(?:等这些资料补上|把这些资料补齐后|补齐这些原始证据后)/,
+];
+
+/**
+ * 剥离泄露进旁白正文中的内部制作/考证元话语，仅移除明确面向创作者或审稿流程的句子。
+ */
+export function stripEditorialMetaCommentary(text) {
+  const raw = String(text || '');
+  if (!raw.trim()) {
+    return { text: '', removed: [] };
+  }
+
+  const tokens = splitIntoSentencesWithSeparators(raw);
+  const removed = [];
+  const keptTokens = [];
+
+  for (const tok of tokens) {
+    if (tok.type !== 'sentence') {
+      keptTokens.push(tok);
+      continue;
+    }
+    const trimmed = tok.text.trim();
+    if (trimmed && EDITORIAL_META_COMMENTARY_PATTERNS.some((re) => re.test(trimmed))) {
+      removed.push(trimmed);
+      continue;
+    }
+    keptTokens.push(tok);
+  }
+
+  const cleaned = keptTokens
+    .map((t) => t.text)
+    .join('')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return { text: cleaned, removed };
+}
+
 /**
  * 确定性跨章节去重与去伪结尾清洗器（Deterministic Cross-Segment Deduplicator）
  * 1. 自动剥离并合并把「开篇导引」「单片终局结尾」混入 chapters 数组导致的双倍开篇/结尾；
@@ -628,6 +785,20 @@ export function deduplicateAndCleanScriptSegments(finalScript) {
   });
   if (ending) {
     orderedBlocks.push({ kind: 'ending', label: '全片终局结尾', text: ending });
+  }
+
+  // 1.5 剥离混入正文的制作/考证元话语（如“正式制作前需补充”“现有证据卡”“待核验原文”等）
+  const removedMetaCommentary = [];
+  for (const block of orderedBlocks) {
+    const metaCleaned = stripEditorialMetaCommentary(block.text);
+    if (metaCleaned.removed.length > 0) {
+      block.text = metaCleaned.text;
+      for (const sent of metaCleaned.removed) {
+        const preview = sent.slice(0, 26);
+        removedMetaCommentary.push(preview);
+        removedDuplicates.push(`移除「${block.label}」中泄露的制作/考证元话语：“${preview}…”`);
+      }
+    }
   }
 
   // 2. 检查相邻章节是否存在“上一章末尾抢写下一章开头”的整段/多句重复
@@ -790,9 +961,13 @@ export function deduplicateAndCleanScriptSegments(finalScript) {
   const prevRemovedArgs = Array.isArray(existingLog.removed_duplicate_arguments)
     ? existingLog.removed_duplicate_arguments
     : [];
+  const prevRemovedMeta = Array.isArray(existingLog.removed_meta_commentary)
+    ? existingLog.removed_meta_commentary
+    : [];
   finalScript.editorial_changes_log = {
     ...existingLog,
     removed_duplicate_arguments: [...new Set([...prevRemovedArgs, ...removedDuplicates])].slice(0, 20),
+    removed_meta_commentary: [...new Set([...prevRemovedMeta, ...removedMetaCommentary])].slice(0, 20),
     removed_duplicate_examples: Array.isArray(existingLog.removed_duplicate_examples)
       ? existingLog.removed_duplicate_examples
       : [],
@@ -1112,6 +1287,7 @@ export function syncWriterToProducer(projectId, { finalScript, content, title, p
     title: resolvedTitle,
     content: scriptInput,
     targetSeconds: 5.5,
+    forceProjectId: true,
   });
 
   if (!result.ok) return result;

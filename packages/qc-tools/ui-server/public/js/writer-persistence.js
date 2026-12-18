@@ -1,5 +1,17 @@
 // writer-persistence.js — shared classic-script scope; loaded before studio initialization.
 let pendingFinalizedScript = null;
+let savedFinalScriptText = '';
+
+    function resetFinalScriptSaveState() {
+      savedFinalScriptText = document.getElementById('wFinalScriptFullText').value;
+      updateFinalScriptSaveButton();
+    }
+
+    function updateFinalScriptSaveButton() {
+      const button = document.getElementById('btnSaveFinalScript');
+      const editor = document.getElementById('wFinalScriptFullText');
+      if (button && editor) button.classList.toggle('hidden', editor.value === savedFinalScriptText);
+    }
 
     function getFinalizedScriptText(script) {
       const seg = script?.script_segments;
@@ -7,21 +19,32 @@ let pendingFinalizedScript = null;
       return String(script?.full_narration_text || script?.content || (script?.approved_narration_sentences || []).join('\n')).trim();
     }
 
-    async function aiFinalizeFullScript() {
-      if (pendingFinalizedScript && !window.confirm('已有待审阅的统稿结果，重新生成会丢弃该结果。是否继续？')) return;
+    async function aiFinalizeFullScript(options = {}) {
+      const { silentModal = false, skipOverwriteConfirm = false } = options || {};
+      if (!skipOverwriteConfirm && pendingFinalizedScript && !window.confirm('已有待审阅的统稿结果，重新生成会丢弃该结果。是否继续？')) {
+        return { ok: false, cancelled: true };
+      }
       const projectId = activeProjectId;
       const before = document.getElementById('wFinalScriptFullText').value;
       const btn = document.getElementById('btnAiFinalize');
-      btn.disabled = true;
-      btn.innerHTML = '<span>⏳ 正在全文去重去伪结尾与统稿...</span>';
+      const task = startWriterAiTask(5, btn, {
+        loadingLabel: '正在全文统稿...',
+        statusMessage: '🏁 正在进行跨章去重、剔除伪结尾与全文统稿，请稍候...',
+        toastMessage: '🏁 正在全文统稿，请稍候...',
+        restoreHtml: '<span>🤖 全文统稿</span>',
+      });
       try {
         const res = await fetch('/api/writer/ai/finalize-script?project=' + encodeURIComponent(projectId), {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ outline: writerData?.outline, chapters: writerData?.chapters || [], evidenceCards: writerData?.evidenceCards || [], model: document.getElementById('wInputModel').value, apiKey: visualConfig.apiKey, baseUrl: visualConfig.baseUrl }),
+          body: JSON.stringify({ brief: readWriterBriefFromForm(), outline: writerData?.outline, chapters: writerData?.chapters || [], evidenceCards: writerData?.evidenceCards || [], model: document.getElementById('wInputModel').value, apiKey: visualConfig.apiKey, baseUrl: visualConfig.baseUrl }),
         });
-        const data = await res.json();
-        if (!res.ok || !data.ok || !data.finalScript) throw new Error(data.error || '异常');
-        if (activeProjectId !== projectId) { showToast('工程已切换，本次统稿结果未保存。'); return; }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok || !data.finalScript) throw new Error(data.error || `HTTP ${res.status || '异常'}`);
+        if (activeProjectId !== projectId) {
+          task.finish(false, '工程已切换，本次统稿结果未保存。');
+          showToast('工程已切换，本次统稿结果未保存。');
+          return { ok: false, error: '工程已切换，本次统稿结果未保存。' };
+        }
         pendingFinalizedScript = { projectId, before, result: data.finalScript, fallback: data.usedFallback };
         const note = document.getElementById('wFinalizeReviewNote');
         note.textContent = data.usedFallback
@@ -30,15 +53,35 @@ let pendingFinalizedScript = null;
         setStep5StageMode('finalize_diff');
         renderFinalizeDiffView();
         document.getElementById('wStep5MainStage')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        task.finish(true, data.usedFallback ? '✅ 章节合并稿已生成（待审阅替换）' : '✅ 统稿结果已生成，请审阅对比后确认替换');
         showToast('统稿结果已生成，请先审阅并确认。');
-        showCompletionModal({
-          icon: '🤖',
-          title: 'AI 全文统稿已完成',
-          message: data.usedFallback ? '章节合并稿已生成（模型未返回完整统稿，请复核）。' : '全文去重、去伪结尾与统稿结果已生成！',
-          detail: '请先审阅左右对比差异，确认后点击「✅ 确认替换并保存」。',
-        });
-      } catch (err) { alert('全文统稿失败: ' + err.message); }
-      finally { btn.disabled = false; btn.innerHTML = '<span>🤖 AI 全文统稿去重去伪结尾</span>'; }
+        const resultPayload = {
+          ok: true,
+          finalScript: data.finalScript,
+          usedFallback: Boolean(data.usedFallback),
+        };
+        if (!silentModal) {
+          if (typeof openWriterStepReviewModal === 'function') {
+            openWriterStepReviewModal('step5', resultPayload);
+          } else {
+            showCompletionModal({
+              icon: '🤖',
+              title: 'AI 全文统稿已完成',
+              message: data.usedFallback ? '章节合并稿已生成（模型未返回完整统稿，请复核）。' : '全文去重、去伪结尾与统稿结果已生成！',
+              detail: '请先审阅左右对比差异，确认后点击「✅ 确认替换并保存」。',
+            });
+          }
+        }
+        return resultPayload;
+      } catch (err) {
+        const errMsg = '全文统稿失败: ' + err.message;
+        task.finish(false, errMsg);
+        showToast('❌ ' + errMsg);
+        if (!silentModal) alert(errMsg);
+        return { ok: false, error: errMsg };
+      } finally {
+        task.finish(false);
+      }
     }
 
     function renderFinalizeDiffView() {
@@ -92,14 +135,14 @@ let pendingFinalizedScript = null;
       const badge = document.getElementById('writerPersistenceStatusBadge');
       if (!badge) return;
       if (mode === 'dirty') {
-        badge.className = 'px-2.5 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40';
+        badge.className = 'px-2.5 py-0.5 rounded-full font-bold bg-warn-soft text-warn border border-warn-line';
         badge.textContent = customText || '● 有未保存修改（点击保存写盘）';
       } else if (mode === 'saving') {
-        badge.className = 'px-2.5 py-0.5 rounded-full font-bold bg-sky-500/20 text-sky-300 border border-sky-500/40';
+        badge.className = 'px-2.5 py-0.5 rounded-full font-bold bg-info-soft text-info border border-info-line';
         badge.textContent = customText || '⏳ 正在写入本地...';
       } else {
         const nowStr = new Date().toLocaleTimeString('zh-CN', { hour12: false });
-        badge.className = 'px-2.5 py-0.5 rounded-full font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+        badge.className = 'px-2.5 py-0.5 rounded-full font-bold bg-ok-soft text-ok border border-ok-line';
         badge.textContent = customText || ('✅ 已保存至本地 ' + nowStr);
       }
     }
@@ -159,8 +202,8 @@ let pendingFinalizedScript = null;
         title: document.getElementById('wInputTitle').value.trim(),
         core_question: document.getElementById('wBriefCoreQuestion').value.trim(),
         short_answer: document.getElementById('wBriefShortAnswer').value.trim(),
-        target_duration_minutes: parseInt(document.getElementById('wInputDuration').value, 10) || 25,
-        planned_chapter_count: parseInt(document.getElementById('wInputChapterCount').value, 10) || 6,
+        target_duration_minutes: parseInt(document.getElementById('wInputDuration').value, 10) || 5,
+        planned_chapter_count: parseInt(document.getElementById('wInputChapterCount').value, 10) || 3,
         scope: { ...brief?.scope, time_range: document.getElementById('wBriefScope').value.trim() },
         taboos_and_exclusions: document.getElementById('wBriefTaboos').value.split(/[、,，\n]+/).filter(Boolean),
       };
@@ -223,6 +266,7 @@ let pendingFinalizedScript = null;
     }
 
     function updateFinalScriptLiveStats() {
+      updateFinalScriptSaveButton();
       const val = document.getElementById('wFinalScriptFullText').value || '';
       const words = val.replace(/s+/g, '').length;
       document.getElementById('wFinalScriptWords').textContent = words;

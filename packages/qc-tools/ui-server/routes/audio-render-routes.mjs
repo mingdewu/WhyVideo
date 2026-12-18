@@ -1,8 +1,19 @@
 import fs from 'fs';
+import {
+  BAILIAN_BUILTIN_VOICES,
+  BAILIAN_MODEL,
+  BAILIAN_VOICE,
+  BAILIAN_WS_MODEL,
+  BAILIAN_WS_URL,
+  BAILIAN_WS_VOICE,
+  bailianBaseUrl,
+  listBailianVoices,
+  validateBailianVoice,
+} from '../../synthesize-bailian.mjs';
+import { readSharedServices, saveSharedServices } from '../lib/shared-services.mjs';
 import path from 'path';
 import { randomUUID } from 'node:crypto';
 import { generateAiBgmPlan } from '../../bgm-ai.mjs';
-const bgmAiJobs = new Map();
 import {
   getPaths,
   readBody,
@@ -10,11 +21,14 @@ import {
   renderJobs,
   voiceJobs,
   voiceJobControllers,
+  bgmAiJobs,
 } from '../lib/config.mjs';
 import { recompileProject } from '../lib/project-store.mjs';
 import { callOpenRouterText } from '../lib/llm-gateway.mjs';
-import { runProjectRenderJob, runVoiceboxJob, runElevenlabsFullJob } from '../lib/jobs-service.mjs';
-import { projectRenderPaths } from '../../render-project.mjs';
+import { runProjectRenderJob, runVoiceboxJob, runElevenlabsFullJob, runBailianJob } from '../lib/jobs-service.mjs';
+import { projectRenderPaths, DEFAULT_RENDER_CONCURRENCY } from '../../render-project.mjs';
+import { runRenderPreflight } from '../../preflight-review.mjs';
+import { getSharedBgmDirectory } from '../../project-paths.mjs';
 import { getVoiceboxProfiles } from '../../synthesize-voicebox.mjs';
 import { buildElevenlabsTtsPayload } from '../../synthesize-elevenlabs.mjs';
 import { probeDurationMs, scenesText } from '../../narration-timing.mjs';
@@ -24,10 +38,16 @@ import {
   buildBgmAudit,
   buildBgmPlaylist,
   buildDeterministicSegments,
+  deleteBgmTrackAnalysis,
+  ensureProjectBgmFile,
+  findDuplicateSharedBgmFile,
+  findTrackAnalysisInCache,
+  loadBgmAnalysisCache,
   loadBgmConfig,
   normalizeBgmSegments,
   normalizeBgmSettings,
   parseBgmAnalysisJson,
+  resolveBgmTrackDiskPath,
   saveBgmConfig,
 } from '../../bgm-manager.mjs';
 
@@ -82,10 +102,27 @@ const loadBgmProjectContext = (targetProj) => {
 const buildBgmApiResponse = (targetProj, configOverride = null, extra = {}) => {
   const { curPaths, manifest, normalizedCfg, scenes, totalDurationMs } = loadBgmProjectContext(targetProj);
   const config = configOverride || loadBgmConfig(curPaths.projectDir, curPaths.publicDir);
-  const tracksWithUrl = (config.tracks || []).map((tr) => ({
-    ...tr,
-    url: `/public/${encodeURIComponent(targetProj)}/${tr.src}`,
-  }));
+  const analysisCache = loadBgmAnalysisCache(curPaths.projectDir, getSharedBgmDirectory());
+  const tracksWithUrl = (config.tracks || []).map((tr) => {
+    let mtimeMs;
+    const diskPath = resolveBgmTrackDiskPath(curPaths.publicDir, tr.src, getSharedBgmDirectory());
+    if (diskPath) {
+      try { mtimeMs = fs.statSync(diskPath).mtimeMs; } catch {}
+    }
+    const hit = findTrackAnalysisInCache(analysisCache, {
+      fileName: tr.file_name,
+      src: tr.src,
+      size: tr.size_bytes,
+      mtimeMs,
+      model: normalizedCfg.bgmModel,
+      baseUrl: normalizedCfg.baseUrl,
+    });
+    return {
+      ...tr,
+      url: `/public/${encodeURIComponent(targetProj)}/${tr.src}`,
+      analysis: hit?.analysis || null,
+    };
+  });
   const computedAudit = buildBgmAudit(config, manifest, {
     modelUsed: config.audit?.model_used || 'deterministic',
   });
@@ -97,7 +134,7 @@ const buildBgmApiResponse = (targetProj, configOverride = null, extra = {}) => {
     projectId: targetProj,
     config: {
       ...config,
-      playlist: config.multi_track ? buildBgmPlaylist(config.tracks, config.segments, totalDurationMs, 30, config.ai_plan?.track_order || []).map(c => ({ ...c, start_ms: Math.round(c.start_frame * 1000 / 30) })) : [],
+      playlist: config.multi_track ? buildBgmPlaylist(config.tracks, config.segments, totalDurationMs, 30, config.ai_plan?.track_order || []).map(c => ({ ...c, start_ms: Math.round(c.start_frame * 1000 / 30), end_ms: Math.round(c.end_frame * 1000 / 30), trim_start_ms: Math.round((c.trim_start_frame || 0) * 1000 / 30) })) : [],
       tracks: tracksWithUrl,
       audit: computedAudit,
     },
@@ -114,7 +151,33 @@ const buildBgmApiResponse = (targetProj, configOverride = null, extra = {}) => {
 };
 
 export async function handleAudioRenderRoutes(req, res, { pathname, queryProject }) {
+  if (req.method === 'GET' && pathname === '/api/render-preflight') {
+    if (req.user && !req.accountStore.canReadProject(req.user, queryProject)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: '无权访问此工程' }));
+    }
+    projectRenderPaths(queryProject);
+    const reqUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const rawBurn = reqUrl.searchParams.get('burnCaptions');
+    const burnCaptions = rawBurn === null ? true : !['0', 'false', 'no'].includes(String(rawBurn).toLowerCase());
+    const anyOtherRenderRunning = [...renderJobs.entries()].some(
+      ([id, job]) => id !== queryProject && ['preparing', 'rendering'].includes(job.status)
+    );
+    const report = runRenderPreflight(queryProject, {
+      burnCaptions,
+      activeRenderJob: renderJobs.get(queryProject) || null,
+      anyOtherRenderRunning,
+      activeVoiceJob: voiceJobs.get(queryProject) || null,
+    });
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: true, ...report }));
+  }
+
   if (req.method === 'GET' && pathname === '/api/render-status') {
+    if (req.user && !req.accountStore.canReadProject(req.user, queryProject)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: '无权访问此工程' }));
+    }
     projectRenderPaths(queryProject);
     const job = renderJobs.get(queryProject) || { projectId: queryProject, status: 'idle' };
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -124,6 +187,10 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
   if (req.method === 'POST' && pathname === '/api/render-project') {
     const body = await readBody(req);
     const projectId = body.projectId || queryProject;
+    if (req.user && !req.accountStore.canWriteProject(req.user, projectId)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: '无权修改此工程' }));
+    }
     projectRenderPaths(projectId);
     const existing = renderJobs.get(projectId);
     const activeVoice = voiceJobs.get(projectId);
@@ -135,10 +202,31 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
       res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
       return res.end(JSON.stringify({ ok: false, error: '这个工程已有渲染任务在运行', job: existing }));
     }
+    if ([...renderJobs.values()].some(job => ['preparing', 'rendering'].includes(job.status))) {
+      res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: '服务器正在渲染其他视频，请稍后重试' }));
+    }
+    const isPreview = Boolean(body.preview);
+    if (!isPreview) {
+      const preflight = runRenderPreflight(projectId, {
+        burnCaptions: Boolean(body.burnCaptions),
+        activeRenderJob: existing || null,
+        activeVoiceJob: activeVoice || null,
+      });
+      if (!preflight.canRender) {
+        res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({
+          ok: false,
+          error: '渲染前体检未通过：' + preflight.blockers.map((b) => b.title).join('；'),
+          preflight,
+        }));
+      }
+    }
     const job = {
       projectId,
-      preview: Boolean(body.preview),
-      concurrency: 2,
+      preview: isPreview,
+      burnCaptions: Boolean(body.burnCaptions),
+      concurrency: Number(body.concurrency) || DEFAULT_RENDER_CONCURRENCY,
       status: 'preparing',
       startedAt: new Date().toISOString(),
       log: '',
@@ -147,6 +235,66 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
     void runProjectRenderJob(job);
     res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify({ ok: true, job }));
+  }
+
+  if (pathname === '/api/bailian/config') {
+    const respond = (code, data) => { res.writeHead(code, {'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store'}); return res.end(JSON.stringify(data)); };
+    const canManage = !req.user || req.user.role === 'superuser';
+    if (req.method === 'POST') {
+      if (!canManage) return respond(403, {error:'百炼配置由超级用户管理'});
+      const body = await readBody(req);
+      try {
+        bailianBaseUrl(body.workspaceId || '');
+        saveSharedServices({
+          bailianApiKey: body.apiKey || '',
+          bailianWorkspaceId: body.workspaceId || '',
+          ...(typeof body.modelId === 'string' && body.modelId.trim() ? { bailianModel: body.modelId.trim() } : {}),
+          ...(typeof body.voiceId === 'string' && body.voiceId.trim() ? { bailianVoice: body.voiceId.trim() } : {}),
+        });
+      } catch { return respond(400, {error:'百炼配置无效，请检查业务空间 ID'}); }
+    } else if (req.method !== 'GET') return respond(405, {});
+    const config = readSharedServices();
+    return respond(200, {
+      apiKeyConfigured: Boolean(config.bailianApiKey),
+      workspaceId: config.bailianWorkspaceId || '',
+      canManage,
+      modelId: config.bailianModel || BAILIAN_MODEL,
+      voiceId: config.bailianVoice || BAILIAN_VOICE,
+    });
+  }
+
+  if (pathname === '/api/bailian/voices' && req.method === 'GET') {
+    const respond = (code, data) => {
+      res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(data));
+    };
+    const config = readSharedServices();
+    const apiKey = config.bailianForeignDubApiKey || config.bailianApiKey || process.env.DASHSCOPE_FOREIGN_DUB_API_KEY || process.env.DASHSCOPE_API_KEY || '';
+    const wsUrl = config.bailianForeignDubWsUrl || BAILIAN_WS_URL;
+    if (!apiKey) {
+      return respond(400, { ok: false, error: '尚未配置阿里云百炼 API Key' });
+    }
+    try {
+      const customVoices = await listBailianVoices({
+        apiKey,
+        wsUrl,
+        workspaceId: config.bailianWorkspaceId || '',
+      });
+      const models = Array.from(new Set([
+        'qwen-audio-3.1-tts-flash',
+        'qwen-audio-3.0-tts-plus',
+        ...customVoices.map((v) => v.targetModel).filter(Boolean),
+      ]));
+      return respond(200, {
+        ok: true,
+        models,
+        voices: [...customVoices, ...BAILIAN_BUILTIN_VOICES],
+        defaultModel: config.bailianForeignDubModel || BAILIAN_WS_MODEL,
+        defaultVoice: config.bailianForeignDubVoice || BAILIAN_WS_VOICE,
+      });
+    } catch (err) {
+      return respond(502, { ok: false, error: err.message || '获取百炼音色列表失败' });
+    }
   }
 
   if (req.method === 'GET' && pathname === '/api/voicebox/profiles') {
@@ -263,6 +411,29 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
     const curPaths = getPaths(projectId);
     fs.mkdirSync(curPaths.audioDir, { recursive: true });
 
+    if (provider === 'bailian') {
+      const respond = (code, data) => { res.writeHead(code, {'Content-Type':'application/json; charset=utf-8'}); return res.end(JSON.stringify(data)); };
+      const config = readSharedServices();
+      const key = String(apiKey || config.bailianApiKey || config.bailianForeignDubApiKey || '').trim();
+      const selectedModel = body.modelId || BAILIAN_MODEL, selectedVoice = body.voiceId || BAILIAN_VOICE;
+      const workspaceId = body.workspaceId || config.bailianWorkspaceId || '';
+      const wsUrl = config.bailianForeignDubWsUrl || '';
+      try { validateBailianVoice(selectedModel, selectedVoice); bailianBaseUrl(workspaceId); }
+      catch (err) { return respond(400, {ok:false, error:err.message}); }
+      if (!key) return respond(400, {ok:false, error:'请先在配音引擎配置中保存百炼 API Key，或配置 DASHSCOPE_API_KEY'});
+      const existing = voiceJobs.get(projectId);
+      if (existing && ['queued','generating'].includes(existing.status)) return respond(409, {ok:false, error:'这个工程已有配音任务在运行', job:existing});
+      if (useAsNarration && ['preparing','rendering'].includes(renderJobs.get(projectId)?.status)) return respond(409, {ok:false, error:'当前工程正在渲染，请完成后再替换旁白'});
+      if (useAsNarration && !fs.existsSync(curPaths.manifestPath)) return respond(400, {ok:false, error:'工程缺少镜头清单'});
+      const fullText = fullScript ? scenesText(JSON.parse(fs.readFileSync(curPaths.manifestPath,'utf8')).scenes || []) : String(text || '');
+      if (!fullText.trim()) return respond(400, {ok:false, error:'请输入配音文本'});
+      const job = {projectId, provider, fullScript, useAsNarration, status:'queued', progressText:'正在准备百炼配音…', startedAt:new Date().toISOString()};
+      voiceJobs.set(projectId, job);
+      void runBailianJob(job, {fullText, apiKey:key, workspaceId, wsUrl, modelId:selectedModel, voiceId:selectedVoice});
+      return respond(202, {ok:true, job});
+    }
+
+    if (!['elevenlabs', 'voicebox'].includes(provider)) { res.writeHead(400); return res.end(JSON.stringify({ok:false,error:'不支持的配音提供商'})); }
     if (fullScript) {
       if (!fs.existsSync(curPaths.manifestPath)) {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -446,23 +617,30 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
     }
 
     const baseStem = path.basename(rawName, ext).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 48) || 'track';
-    const safeFile = `bgm_${Date.now()}_${baseStem}${ext}`;
-    fs.mkdirSync(curPaths.bgmDir, { recursive: true });
-    const diskPath = path.join(curPaths.bgmDir, safeFile);
-    fs.writeFileSync(diskPath, buffer);
+    fs.mkdirSync(getSharedBgmDirectory(), { recursive: true });
+    const existingFile = findDuplicateSharedBgmFile(getSharedBgmDirectory(), buffer);
+    const safeFile = existingFile || `bgm_${Date.now()}_${baseStem}${ext}`;
+    const sharedDiskPath = path.join(getSharedBgmDirectory(), safeFile);
+    if (!existingFile) {
+      fs.writeFileSync(sharedDiskPath, buffer);
+    }
+    const relSrc = `${BGM_PUBLIC_SUBDIR}/${safeFile}`;
+    ensureProjectBgmFile(curPaths.publicDir, relSrc, getSharedBgmDirectory());
 
-    const durationMs = probeDurationMs(diskPath);
+    const durationMs = probeDurationMs(sharedDiskPath);
     const config = loadBgmConfig(curPaths.projectDir, curPaths.publicDir);
+    const existingTrack = config.tracks.find((t) => t.src === relSrc);
     const newTrack = {
-      track_id: `bgm_${randomUUID().slice(0, 8)}`,
-      title: path.basename(rawName, ext) || safeFile,
+      track_id: existingTrack?.track_id || `bgm_${randomUUID().slice(0, 8)}`,
+      title: existingTrack?.title || path.basename(rawName, ext) || safeFile,
       file_name: safeFile,
-      src: `${BGM_PUBLIC_SUBDIR}/${safeFile}`,
+      src: relSrc,
       duration_ms: durationMs > 0 ? durationMs : null,
       size_bytes: buffer.length,
       source_type: 'manual_upload',
       license_status: 'approved',
-      added_at: new Date().toISOString(),
+      scope: 'shared',
+      added_at: existingTrack?.added_at || new Date().toISOString(),
     };
 
     const existingIdx = config.tracks.findIndex((t) => t.src === newTrack.src);
@@ -508,9 +686,18 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
     }
 
     const target = config.tracks[idx];
+    deleteBgmTrackAnalysis(target, curPaths.projectDir, getSharedBgmDirectory());
+    const sharedRoot = path.resolve(getSharedBgmDirectory());
+    const fileName = path.basename(target.src || '');
+    if (fileName) {
+      const sharedFile = path.resolve(sharedRoot, fileName);
+      if (sharedFile.startsWith(sharedRoot + path.sep) && fs.existsSync(sharedFile) && fs.statSync(sharedFile).isFile()) {
+        fs.unlinkSync(sharedFile);
+      }
+    }
     const bgmRoot = path.resolve(curPaths.bgmDir);
     const resolvedFile = path.resolve(curPaths.publicDir, target.src);
-    if (resolvedFile.startsWith(bgmRoot + path.sep) && fs.existsSync(resolvedFile)) {
+    if (resolvedFile.startsWith(bgmRoot + path.sep) && fs.existsSync(resolvedFile) && fs.statSync(resolvedFile).isFile()) {
       fs.unlinkSync(resolvedFile);
     }
 
@@ -540,6 +727,22 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
     );
   }
 
+  if (req.method === 'POST' && pathname === '/api/bgm/clear-track-analysis') {
+    const body = await readBody(req);
+    const targetProj = body.projectId || queryProject;
+    const trackId = String(body.trackId || '').trim();
+    const { curPaths } = loadBgmProjectContext(targetProj);
+    const config = loadBgmConfig(curPaths.projectDir, curPaths.publicDir);
+    const target = config.tracks.find((t) => t.track_id === trackId);
+    if (!target) {
+      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: '未找到指定 BGM 音轨' }));
+    }
+    deleteBgmTrackAnalysis(target, curPaths.projectDir, getSharedBgmDirectory());
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    return res.end(JSON.stringify(buildBgmApiResponse(targetProj, config, { clearedTrackId: trackId })));
+  }
+
   if (req.method === 'GET' && pathname === '/api/bgm/auto-status') {
     const job = bgmAiJobs.get(queryProject);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -563,7 +766,7 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
     const apiKey = String(body.apiKey || normalizedCfg.apiKey || process.env.OPENROUTER_API_KEY || '').trim();
     void (async () => {
       try {
-        const ai = await generateAiBgmPlan({projectDir:curPaths.projectDir, publicDir:curPaths.publicDir,config,manifest,model,baseUrl,apiKey,onProgress:p=>{job.progress=p;}});
+        const ai = await generateAiBgmPlan({projectDir:curPaths.projectDir, publicDir:curPaths.publicDir,config,manifest,model,baseUrl,apiKey,sharedBgmDir:getSharedBgmDirectory(),onProgress:p=>{job.progress=p;}});
         const latest = loadBgmConfig(curPaths.projectDir,curPaths.publicDir);
         if (ai.track_order.some(id => !latest.tracks.some(t => t.track_id === id))) throw new Error('分析期间曲库发生变化，请重新生成配乐。');
         latest.ai_plan=ai;
@@ -573,6 +776,8 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
         latest.selected_track_id=ai.track_order[0];
         latest.audit=buildBgmAudit(latest,manifest,{modelUsed:model});
         saveBgmConfig(curPaths.projectDir,latest);
+        job.cachedCount = ai.cached_count ?? 0;
+        job.analyzedCount = ai.analyzed_count ?? 0;
         job.compiledToRenderProps=safeRecompileBgmProject(curPaths,targetProj);
         job.status='complete'; job.progress='AI 配乐方案已生成';
       } catch(err) {job.status='error'; job.error=String(err.message || err);}
@@ -590,7 +795,7 @@ export async function handleAudioRenderRoutes(req, res, { pathname, queryProject
       return res.end(JSON.stringify({ ok: false, error: '当前工程尚无镜头清单，请先切分镜头后再分析情绪弧度' }));
     }
 
-    const effectiveModel = String(body.bgmModel || normalizedCfg.bgmModel || 'deepseek/deepseek-chat').trim();
+    const effectiveModel = String(body.bgmModel || normalizedCfg.bgmModel || 'google/gemini-2.5-flash').trim();
     const effectiveBaseUrl = String(body.baseUrl || normalizedCfg.baseUrl || 'https://openrouter.ai/api/v1').trim();
     const effectiveApiKey = String(body.apiKey || normalizedCfg.apiKey || '').trim();
 

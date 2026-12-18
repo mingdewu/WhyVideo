@@ -8,8 +8,7 @@ export const CaptionLayer: React.FC<{
 }> = ({ captions, safeBottomMarginPx }) => {
   const frame = useCurrentFrame();
   const activeCaption = captions.find(
-    (c) =>
-      frame >= c.from_frame && frame < c.from_frame + c.duration_in_frames
+    (c) => frame >= c.from_frame && frame < c.from_frame + c.duration_in_frames
   );
 
   if (!activeCaption) return null;
@@ -34,16 +33,23 @@ export const CaptionLayer: React.FC<{
           border: "1px solid rgba(245, 158, 11, 0.45)",
           padding: "14px 32px",
           borderRadius: 10,
-          fontSize: 36,
-          fontWeight: 700,
-          color: "#F9FAFB",
+          maxWidth: 1380,
           textAlign: "center",
-          maxWidth: 1520,
-          lineHeight: 1.35,
-          boxShadow: "0 6px 20px rgba(0, 0, 0, 0.55)",
+          boxShadow: "0 12px 32px rgba(0, 0, 0, 0.55)",
         }}
       >
-        {activeCaption.text}
+        <div
+          style={{
+            fontSize: 36,
+            fontWeight: 700,
+            color: "#F9FAFB",
+            lineHeight: 1.4,
+            letterSpacing: "0.02em",
+            whiteSpace: "pre-line",
+          }}
+        >
+          {activeCaption.text}
+        </div>
       </div>
     </div>
   );

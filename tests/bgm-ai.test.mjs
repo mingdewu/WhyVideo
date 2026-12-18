@@ -37,3 +37,116 @@ test('AI listens to music, uses saved instructions, and its order covers the tim
     await generateAiBgmPlan(args); assert.equal(audioCalls,2,'unchanged tracks should reuse audio analysis');
   } finally {globalThis.fetch=previousFetch;fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('segment-driven AI BGM switches tracks by narrative segment and starts at track_start_ms', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bgm-seg-test-'));
+  const previousFetch = globalThis.fetch;
+  try {
+    const pub = path.join(dir, 'public');
+    fs.mkdirSync(pub);
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=5', '-y', path.join(pub, 'one.mp3')]);
+    fs.copyFileSync(path.join(pub, 'one.mp3'), path.join(pub, 'two.mp3'));
+    const tracks = ['one', 'two'].map(id => ({ track_id: id, title: id, src: id + '.mp3', duration_ms: 5000 }));
+    globalThis.fetch = async (_url, options) => {
+      const request = JSON.parse(options.body);
+      const audio = Array.isArray(request.messages[1].content);
+      const result = audio
+        ? { mood: '克制', energy: 'low' }
+        : {
+            summary: '分段切歌方案',
+            segments: [
+              { label: '开篇引入', start_ms: 0, end_ms: 10000, mood: '沉思', energy: 'low', target_db: -19, track_id: 'one', track_start_ms: 0 },
+              { label: '高潮振奋', start_ms: 10000, end_ms: 20000, mood: '振奋', energy: 'high', target_db: -14, track_id: 'two', track_start_ms: 2000 },
+              { label: '结尾回落', start_ms: 20000, end_ms: 30000, mood: '沉淀', energy: 'low', target_db: -18, track_id: 'one', track_start_ms: 1000 },
+            ],
+          };
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(result) } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const plan = await generateAiBgmPlan({
+      projectDir: dir,
+      publicDir: pub,
+      config: { tracks },
+      manifest: { title: '分段测试', total_duration_ms: 30000, scenes: [{ start_ms: 0, end_ms: 30000, narration_text: '旁白' }] },
+      model: 'mock-audio',
+      baseUrl: 'https://example.test',
+      apiKey: 'test',
+    });
+    assert.deepEqual(plan.track_order, ['one', 'two', 'one']);
+    assert.equal(plan.segments[1].track_id, 'two');
+    assert.equal(plan.segments[1].track_start_ms, 2000);
+
+    const clips = buildBgmPlaylist(tracks, plan.segments, 30000, 30, plan.track_order);
+    assert.equal(clips.length, 3);
+    assert.deepEqual(clips.map(c => c.track_id), ['one', 'two', 'one']);
+    assert.equal(clips[0].start_frame, 0);
+    assert.equal(clips[0].trim_start_frame, 0);
+    assert.equal(clips[1].trim_start_frame, 60);
+    assert.equal(clips[2].trim_start_frame, 30);
+    assert.equal(clips[2].end_frame, 900);
+    assert.ok(clips[1].start_frame < 300 && clips[1].start_frame > 240, 'crossfade overlap before segment boundary');
+  } finally {
+    globalThis.fetch = previousFetch;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('generateAiBgmPlan respects AI-specified fade_ms and asks AI to repair malformed JSON', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bgm-ai-repair-'));
+  const previousFetch = globalThis.fetch;
+  try {
+    const pub = path.join(dir, 'public');
+    fs.mkdirSync(pub);
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=5', '-y', path.join(pub, 'one.mp3')]);
+    const tracks = [{ track_id: 'one', title: 'one', src: 'one.mp3', duration_ms: 5000 }];
+    let planCalls = 0;
+    const seenResponseFormats = [];
+    globalThis.fetch = async (_url, options) => {
+      const request = JSON.parse(options.body);
+      seenResponseFormats.push(request.response_format);
+      const audio = Array.isArray(request.messages[1].content);
+      if (audio) {
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ mood: '克制', energy: 'low', sections: [{ start_ms: 0, end_ms: 5000, mood: '平静', energy: 'low' }] }) } }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      planCalls += 1;
+      const content = planCalls === 1
+        ? '{"summary":"测试","segments":[{"label":"开篇","start_ms":0,"end_ms":10000,"mood":"沉思","energy":"low","target_db":-18,"track_id":"one","track_start_ms":0,"fade_ms":600,"reason":"收尾。"} databases"}'
+        : JSON.stringify({
+            summary: 'AI自修复成功',
+            segments: [
+              { label: '开篇', start_ms: 0, end_ms: 10000, mood: '沉思', energy: 'low', target_db: -18, track_id: 'one', track_start_ms: 0, fade_ms: 600 },
+              { label: '高潮', start_ms: 10000, end_ms: 20000, mood: '振奋', energy: 'high', target_db: -14, track_id: 'one', track_start_ms: 2000, fade_ms: 600 },
+            ],
+          });
+      return new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const plan = await generateAiBgmPlan({
+      projectDir: dir,
+      publicDir: pub,
+      config: { tracks },
+      manifest: { title: 'AI自修复测试', total_duration_ms: 20000, scenes: [{ start_ms: 0, end_ms: 20000, narration_text: '旁白' }] },
+      model: 'mock-audio',
+      baseUrl: 'https://example.test',
+      apiKey: 'test',
+    });
+    assert.equal(planCalls, 2);
+    assert.ok(seenResponseFormats.every(f => f?.type === 'json_object'));
+    assert.equal(plan.summary, 'AI自修复成功');
+    assert.equal(plan.segments[1].fade_ms, 600);
+
+    const clips = buildBgmPlaylist(tracks, plan.segments, 20000, 30, plan.track_order);
+    assert.equal(clips.length, 2);
+    assert.equal(clips[1].fade_frames, 18);
+    assert.equal(clips[1].trim_start_frame, 60);
+  } finally {
+    globalThis.fetch = previousFetch;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

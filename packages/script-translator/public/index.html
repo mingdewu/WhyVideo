@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>多语言口播读稿翻译台 · Port 4201</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span>读稿翻译台</span>
+          <span class="port-badge">:4201</span>
+        </div>
+        <p class="sidebar-sub">仅读取第五步定稿 (final-script.json)</p>
+        <input id="articleSearch" class="search-input" type="search" placeholder="搜索文章标题或 ID..." />
+      </div>
+      <div id="articleList" class="article-list">
+        <div class="empty-hint">加载文章列表中...</div>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="activeTitle" class="article-heading">请选择左侧文章</h1>
+          <div id="activeMeta" class="article-meta"></div>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="lang-switch" role="tablist" aria-label="目标语言">
+            <button class="lang-btn active" data-lang="en">English</button>
+            <button class="lang-btn" data-lang="ja">日本語</button>
+          </div>
+
+          <button id="translateAllBtn" class="btn btn-primary" disabled>翻译全文</button>
+          <button id="saveManualBtn" class="btn btn-secondary" disabled>保存修改</button>
+          <button id="copyAllBtn" class="btn btn-secondary" disabled>复制全文</button>
+
+          <div class="dropdown">
+            <button id="exportBtn" class="btn btn-secondary" disabled>下载 ▾</button>
+            <div id="exportMenu" class="dropdown-menu hidden">
+              <button data-format="txt">纯外语读稿 (.txt)</button>
+              <button data-format="md">Markdown 读稿 (.md)</button>
+              <button data-format="bilingual">中外双语对照 (.md)</button>
+            </div>
+          </div>
+
+          <div class="engine-corner">
+            <select id="quickModelSelect" class="quick-model-select" title="快速切换当前翻译模型"></select>
+            <button id="settingsBtn" class="btn btn-engine" title="配置 OpenRouter 模型与测试连接">
+              ⚙️ 设置
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div id="progressBarWrap" class="progress-wrap hidden">
+        <div class="progress-info">
+          <span id="progressLabel">准备翻译...</span>
+          <span id="progressCount">0 / 0</span>
+        </div>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div id="statusBanner" class="status-banner hidden"></div>
+
+      <section id="editorContainer" class="editor-container">
+        <div class="empty-workspace">
+          <p>从左侧选择一篇已完成第五步定稿的文章，点击右上角「翻译全文」即可生成英文或日文口播读稿。</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 角落引擎设置弹窗 -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="settingsTitle">OpenRouter 翻译引擎设置</h2>
+        <button id="closeSettingsBtn" class="icon-btn" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="sync-row">
+          <div id="keyOriginNotice" class="key-notice"></div>
+          <button id="syncWhyVideoBtn" class="btn btn-secondary btn-sm" type="button">一键从 WhyVideo 同步</button>
+        </div>
+
+        <label class="field">
+          <span>筛选模型列表</span>
+          <div class="field-row">
+            <input id="modelFilterInput" type="search" placeholder="输入关键词筛选下拉列表，如 claude / gpt / gemini / deepseek" />
+            <button id="refreshModelsBtn" class="btn btn-secondary btn-sm" type="button">刷新列表</button>
+          </div>
+        </label>
+
+        <label class="field">
+          <span>默认翻译模型 (OpenRouter 下拉列表)</span>
+          <select id="modelSelect"></select>
+        </label>
+
+        <div class="field-grid">
+          <label class="field">
+            <span>英语专用模型（可选）</span>
+            <select id="enModelSelect"></select>
+          </label>
+          <label class="field">
+            <span>日语专用模型（可选）</span>
+            <select id="jaModelSelect"></select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>API Base URL</span>
+          <input id="baseUrlInput" type="url" placeholder="https://openrouter.ai/api/v1" />
+        </label>
+
+        <label class="field">
+          <span>OpenRouter API Key（自动复用 WhyVideo 主配置，也可单独覆盖）</span>
+          <input id="apiKeyInput" type="password" placeholder="sk-or-v1-...（留空继承主工程 Key）" autocomplete="off" />
+        </label>
+
+        <div class="test-row">
+          <button id="testConnectionBtn" class="btn btn-secondary btn-sm" type="button">🔌 测试连接</button>
+          <div id="testResultBox" class="test-result hidden"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="clearKeyBtn" class="btn btn-ghost" type="button">清除独立 Key</button>
+        <div class="modal-footer-right">
+          <button id="cancelSettingsBtn" class="btn btn-secondary" type="button">取消</button>
+          <button id="saveSettingsBtn" class="btn btn-primary" type="button">保存设置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

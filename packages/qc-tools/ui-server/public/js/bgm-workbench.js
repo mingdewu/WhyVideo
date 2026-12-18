@@ -26,15 +26,15 @@ let bgmWorkbenchState = {
       if (!badge) return;
       if (summary && summary.enabled && summary.trackTitle) {
         badge.textContent = '已挂载';
-        badge.className = 'px-1.5 py-0.2 rounded text-[10px] font-extrabold bg-emerald-950/80 text-emerald-300 border border-emerald-500/40';
+        badge.className = 'px-1.5 py-0.2 rounded text-[10px] font-extrabold bg-ok-soft text-ok border border-ok-line';
         if (btn) btn.title = '已挂载 BGM：' + summary.trackTitle;
       } else if (summary && summary.tracksCount > 0) {
         badge.textContent = '待启用';
-        badge.className = 'px-1.5 py-0.2 rounded text-[10px] font-extrabold bg-black/25 text-gray-950';
+        badge.className = 'px-1.5 py-0.2 rounded text-[10px] font-extrabold bg-subtle text-ink';
         if (btn) btn.title = '本地已有 ' + summary.tracksCount + ' 首 BGM，点击配置启用';
       } else {
         badge.textContent = '未启用';
-        badge.className = 'px-1.5 py-0.2 rounded text-[10px] font-extrabold bg-black/20 text-gray-950';
+        badge.className = 'px-1.5 py-0.2 rounded text-[10px] font-extrabold bg-subtle text-ink';
         if (btn) btn.title = '配置 AI 自适应 BGM 与自动人声避让 (Ducking)';
       }
     }
@@ -71,7 +71,7 @@ let bgmWorkbenchState = {
       else if (baseUrl) {
         try { gw = new URL(baseUrl).hostname; } catch (e) {}
       }
-      const modelSlug = visualConfig.bgmModel || bgmWorkbenchState.modelInfo?.bgmModel || 'deepseek/deepseek-chat';
+      const modelSlug = visualConfig.bgmModel || bgmWorkbenchState.modelInfo?.bgmModel || 'google/gemini-2.5-flash';
       d.textContent = gw + ' / ' + modelSlug;
     }
 
@@ -112,17 +112,36 @@ let bgmWorkbenchState = {
           : '当前工程尚无镜头清单，请先完成切分镜头后再分析情绪弧度。';
       }
 
+      const tracks = cfg.tracks || [];
+      const taggedCount = tracks.filter((t) => Boolean(t.analysis)).length;
+      const untaggedCount = tracks.length - taggedCount;
+      const autoStatusEl = document.getElementById('bgmAutoStatus');
+      if (autoStatusEl) {
+        if (tracks.length === 0) {
+          autoStatusEl.textContent = '上传音乐后点击按钮；已上传的音乐可以直接使用。';
+        } else if (untaggedCount === 0) {
+          autoStatusEl.textContent = '曲库共 ' + tracks.length + ' 首：全部已打标签（本次将直接复用，零音频 Token 重听）。';
+        } else {
+          autoStatusEl.textContent = '曲库共 ' + tracks.length + ' 首：' + taggedCount + ' 首已打标签（直接复用不重听），' + untaggedCount + ' 首待首次听歌标记。';
+        }
+      }
+
+      const formatPlaylistItem = (c) => {
+        const range = formatBgmTime(c.start_ms) + (c.end_ms ? ('~' + formatBgmTime(c.end_ms)) : '');
+        const offsetTip = c.trim_start_ms > 0 ? ('（从 ' + formatBgmTime(c.trim_start_ms) + ' 切入）') : '';
+        return range + '  ' + c.title + offsetTip;
+      };
       const autoSummary = document.getElementById('bgmAutoSummary');
       if (autoSummary) autoSummary.textContent = cfg.ai_plan && cfg.multi_track && cfg.enabled
-        ? '已使用 ' + cfg.ai_plan.model + ' 分析 ' + cfg.ai_plan.track_count + ' 首音乐。' + (cfg.ai_plan.summary ? '\n' + cfg.ai_plan.summary : '') + '\n' + (cfg.playlist || []).map(c => formatBgmTime(c.start_ms) + '  ' + c.title).join('\n')
+        ? '已使用 ' + cfg.ai_plan.model + ' 分析 ' + cfg.ai_plan.track_count + ' 首音乐。' + (cfg.ai_plan.summary ? '\n' + cfg.ai_plan.summary : '') + '\n' + (cfg.playlist || []).map(formatPlaylistItem).join('\n')
         : '尚未生成 AI 选曲方案。现有轮换不代表 AI 已听过音乐。';
       renderBgmSegments();
       const multiToggle = document.getElementById('bgmMultiTrackToggle');
       if (multiToggle) multiToggle.checked = Boolean(cfg.multi_track);
       const plan = document.getElementById('bgmPlaylistPreview');
       if (plan) plan.textContent = cfg.multi_track ? ((cfg.playlist || []).length
-        ? '已保存的轮换方案：\n' + cfg.playlist.map(c => formatBgmTime(c.start_ms) + ' ' + c.title).join('\n')
-        : '保存后生成轮换方案。') : '';
+        ? '已保存的分段配乐方案：\n' + cfg.playlist.map(formatPlaylistItem).join('\n')
+        : '保存后生成分段配乐方案。') : '';
       renderBgmTracks();
       renderBgmRecommendations();
       syncBgmSettingsInputs();
@@ -140,7 +159,7 @@ let bgmWorkbenchState = {
         if (cfg.enabled && cfg.multi_track) {
           hintEl.textContent = '💡 将按曲库时长自动轮换，保存后同步到成片';
         } else if (cfg.enabled && selected) {
-          hintEl.innerHTML = '💡 已选 <strong class="text-amber-300">' + escapeHtml(selected.title) + '</strong>，保存后将写入 <code class="text-amber-300">audio_track.bgm</code>';
+          hintEl.innerHTML = '💡 已选 <strong class="text-warn">' + escapeHtml(selected.title) + '</strong>，保存后将写入 <code class="text-warn">audio_track.bgm</code>';
         } else if (selected) {
           hintEl.innerHTML = '💡 当前已选音轨但未开启总开关；勾选上方「启用 BGM 音轨」并保存即可挂载';
         } else {
@@ -154,30 +173,39 @@ let bgmWorkbenchState = {
       if (!box) return;
       const segs = bgmWorkbenchState.config?.segments || [];
       if (segs.length === 0) {
-        box.innerHTML = '<div class="col-span-full p-3.5 rounded-xl bg-gray-900/70 border border-dashed border-gray-700 text-gray-400 text-center">暂无情绪曲线。点击右上角「🤖 AI 分析全片情绪弧度」将读取当前工程真实台词生成分段电平方案。</div>';
+        box.innerHTML = '<div class="col-span-full p-3.5 rounded-xl bg-subtle border border-dashed border-line text-ink-muted text-center">暂无情绪曲线。点击右上角「🤖 AI 分析全片情绪弧度」将读取当前工程真实台词生成分段电平方案。</div>';
         return;
       }
 
+      const allTracks = bgmWorkbenchState.config?.tracks || [];
       box.innerHTML = segs.map((seg, idx) => {
         const energyColor = seg.energy === 'high'
-          ? 'text-amber-300 border-amber-500/40 bg-amber-500/10'
+          ? 'text-warn border-warn-line bg-warn-soft'
           : (seg.energy === 'low'
-            ? 'text-emerald-300 border-emerald-500/30 bg-emerald-500/10'
-            : 'text-blue-300 border-blue-500/30 bg-blue-500/10');
+            ? 'text-ok border-ok-line bg-ok-soft'
+            : 'text-info border-info-line bg-info-soft');
         const energyBadge = seg.energy === 'high' ? '高潮/张力' : (seg.energy === 'low' ? '沉静/铺垫' : '稳健推进');
-        return '<div class="p-3 rounded-xl bg-gray-900/90 border border-gray-800 space-y-1.5">' +
+        const trackOptions = ['<option value="">自动/沿用</option>'].concat(
+          allTracks.map((tr) => '<option value="' + escapeHtml(tr.track_id) + '"' + (seg.track_id === tr.track_id ? ' selected' : '') + '>' + escapeHtml(tr.title || tr.track_id) + '</option>')
+        ).join('');
+        const startSec = Math.max(0, Math.round((Number(seg.track_start_ms) || 0) / 1000));
+        return '<div class="p-3 rounded-xl bg-subtle border border-line space-y-1.5">' +
           '<div class="flex items-center justify-between gap-2">' +
-            '<span class="font-bold text-white truncate">' + escapeHtml(seg.label || ('段落 ' + (idx + 1))) + '</span>' +
+            '<span class="font-bold text-ink truncate">' + escapeHtml(seg.label || ('段落 ' + (idx + 1))) + '</span>' +
             '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold border ' + energyColor + ' shrink-0">' + escapeHtml(energyBadge) + '</span>' +
           '</div>' +
-          '<div class="text-[11px] text-gray-400 font-mono">' + formatBgmTime(seg.start_ms) + ' ~ ' + formatBgmTime(seg.end_ms) + ' · <span class="text-amber-300 font-sans font-semibold">' + escapeHtml(seg.mood || '') + '</span></div>' +
-          (seg.music_style_hint ? '<div class="text-[10px] text-purple-300/90">🎼 ' + escapeHtml(seg.music_style_hint) + '</div>' : '') +
-          (seg.reason ? '<div class="text-[10px] text-gray-400 line-clamp-2">' + escapeHtml(seg.reason) + '</div>' : '') +
-          '<div class="flex items-center justify-between gap-2 pt-1 border-t border-gray-800/80">' +
-            '<span class="text-[10px] text-gray-400">目标电平</span>' +
+          '<div class="text-[11px] text-ink-muted font-mono">' + formatBgmTime(seg.start_ms) + ' ~ ' + formatBgmTime(seg.end_ms) + ' · <span class="text-warn font-sans font-semibold">' + escapeHtml(seg.mood || '') + '</span></div>' +
+          (seg.music_style_hint ? '<div class="text-[10px] text-accent">🎼 ' + escapeHtml(seg.music_style_hint) + '</div>' : '') +
+          (seg.reason ? '<div class="text-[10px] text-ink-muted line-clamp-2">' + escapeHtml(seg.reason) + '</div>' : '') +
+          '<div class="flex items-center justify-between gap-2 pt-1 border-t border-line text-[10px]">' +
+            '<select onchange="onBgmSegmentTrackChange(' + idx + ', this.value)" class="flex-1 min-w-0 bg-canvas border border-line rounded px-1.5 py-0.5 text-ink">' + trackOptions + '</select>' +
+            '<label class="flex items-center gap-1 text-ink-muted shrink-0">曲内切入(秒)<input type="number" min="0" step="1" value="' + startSec + '" oninput="onBgmSegmentStartSecChange(' + idx + ', this.value)" class="w-14 bg-canvas border border-line rounded px-1 py-0.5 text-ink font-mono text-right" /></label>' +
+          '</div>' +
+          '<div class="flex items-center justify-between gap-2 pt-1 border-t border-line">' +
+            '<span class="text-[10px] text-ink-muted">目标电平</span>' +
             '<div class="flex items-center gap-2 flex-1 max-w-[180px]">' +
               '<input type="range" min="-28" max="-6" step="1" value="' + Number(seg.target_db ?? -16) + '" oninput="onBgmSegmentDbChange(' + idx + ', this.value)" class="flex-1 accent-amber-400 cursor-pointer" />' +
-              '<span id="bgmSegDbVal_' + idx + '" class="font-mono text-[11px] font-bold text-amber-300 w-12 text-right">' + Number(seg.target_db ?? -16) + ' dB</span>' +
+              '<span id="bgmSegDbVal_' + idx + '" class="font-mono text-[11px] font-bold text-warn w-12 text-right">' + Number(seg.target_db ?? -16) + ' dB</span>' +
             '</div>' +
           '</div>' +
         '</div>';
@@ -190,31 +218,50 @@ let bgmWorkbenchState = {
       const tracks = bgmWorkbenchState.config?.tracks || [];
       const selectedId = bgmWorkbenchState.config?.selected_track_id;
       if (tracks.length === 0) {
-        box.innerHTML = '<div class="p-4 rounded-xl bg-gray-900/50 border border-dashed border-gray-700 text-xs text-gray-400 text-center">当前工程暂无 BGM 音轨。请点击右上角「📤 上传本地 BGM」导入授权音乐。</div>';
+        box.innerHTML = '<div class="p-4 rounded-xl bg-subtle border border-dashed border-line text-xs text-ink-muted text-center">当前工程暂无 BGM 音轨。请点击右上角「📤 上传本地 BGM」导入授权音乐。</div>';
         return;
       }
 
       box.innerHTML = tracks.map((tr) => {
         const isSelected = !bgmWorkbenchState.config?.multi_track && tr.track_id === selectedId;
         const cardCls = isSelected
-          ? 'bg-amber-500/10 border-amber-400 shadow'
-          : 'bg-gray-900/60 border-gray-800 hover:border-gray-700';
+          ? 'bg-warn-soft border-warn-line shadow'
+          : 'bg-subtle border-line hover:border-line-strong';
         const durLabel = tr.duration_ms ? formatBgmTime(tr.duration_ms) : '未知时长';
         const safeId = escapeHtml(tr.track_id);
+        let tagHtml = '<div class="mt-1 text-[10px] text-ink-muted"><span class="px-1.5 py-0.2 rounded bg-subtle text-ink-muted border border-line">未标记（首次配乐时分析一次）</span></div>';
+        if (tr.analysis) {
+          const energyText = tr.analysis.energy === 'high' ? '高能量' : (tr.analysis.energy === 'low' ? '低能量' : '中能量');
+          const energyBadgeCls = tr.analysis.energy === 'high'
+            ? 'bg-warn-soft text-warn border-warn-line'
+            : (tr.analysis.energy === 'low' ? 'bg-ok-soft text-ok border-ok-line' : 'bg-info-soft text-info border-info-line');
+          const metaParts = [
+            tr.analysis.suitable ? ('适合：' + tr.analysis.suitable) : '',
+            tr.analysis.instruments ? ('乐器：' + tr.analysis.instruments) : '',
+          ].filter(Boolean);
+          tagHtml = '<div class="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">' +
+            '<span class="px-1.5 py-0.2 rounded bg-ok-soft text-ok border border-ok-line shrink-0">🏷️ 已标记</span>' +
+            '<span class="px-1.5 py-0.2 rounded border shrink-0 ' + energyBadgeCls + '">' + energyText + '</span>' +
+            '<span class="text-warn truncate">' + escapeHtml(tr.analysis.mood || '') + '</span>' +
+          '</div>' +
+          (metaParts.length ? '<div class="text-[10px] text-ink-muted mt-0.5 line-clamp-1">' + escapeHtml(metaParts.join(' · ')) + '</div>' : '');
+        }
         return '<div data-track-id="' + safeId + '" ' + (!bgmWorkbenchState.config?.multi_track ? 'onclick="selectBgmTrack(this.dataset.trackId)"' : '') + ' class="flex items-center justify-between gap-3 p-3 rounded-xl border transition ' + cardCls + '">' +
           '<div class="flex items-center gap-2.5 min-w-0">' +
             (!bgmWorkbenchState.config?.multi_track ? '<input type="radio" name="bgmTrackRadio" data-track-id="' + safeId + '" ' + (isSelected ? 'checked' : '') + ' onclick="event.stopPropagation(); selectBgmTrack(this.dataset.trackId)" class="accent-amber-400 w-4 h-4 shrink-0 cursor-pointer" />' : '') +
             '<div class="min-w-0">' +
-              '<div class="text-xs font-bold text-white truncate flex items-center gap-2">' +
+              '<div class="text-xs font-bold text-ink truncate flex items-center gap-2">' +
                 '<span>' + escapeHtml(tr.title || tr.file_name) + '</span>' +
-                (isSelected ? '<span class="px-1.5 py-0.2 rounded text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">当前选中</span>' : '') +
+                (isSelected ? '<span class="px-1.5 py-0.2 rounded text-[9px] bg-warn-soft text-warn border border-warn-line shrink-0">当前选中</span>' : '') +
               '</div>' +
-              '<div class="text-[10px] text-gray-400 font-mono mt-0.5 truncate">' + escapeHtml(tr.file_name) + ' · ' + durLabel + ' · ' + formatFileSize(tr.size_bytes) + '</div>' +
+              '<div class="text-[10px] text-ink-muted font-mono mt-0.5 truncate">' + escapeHtml(tr.file_name) + ' · ' + durLabel + ' · ' + formatFileSize(tr.size_bytes) + '</div>' +
+              tagHtml +
             '</div>' +
           '</div>' +
           '<div class="flex items-center gap-1.5 shrink-0">' +
-            '<button type="button" data-track-id="' + safeId + '" onclick="event.stopPropagation(); previewBgmTrack(this.dataset.trackId)" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-gray-800 hover:bg-gray-700 text-amber-300 border border-gray-700 transition cursor-pointer">▶ 试听</button>' +
-            '<button type="button" data-track-id="' + safeId + '" onclick="event.stopPropagation(); deleteBgmTrack(this.dataset.trackId)" class="px-2 py-1 text-xs font-semibold rounded-lg bg-gray-800 hover:bg-rose-900/60 text-rose-300 border border-gray-700 hover:border-rose-500/50 transition cursor-pointer" title="从当前工程删除该 BGM">🗑</button>' +
+            '<button type="button" data-track-id="' + safeId + '" onclick="event.stopPropagation(); previewBgmTrack(this.dataset.trackId)" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-subtle hover:bg-muted text-warn border border-line transition cursor-pointer">▶ 试听</button>' +
+            (tr.analysis ? '<button type="button" data-track-id="' + safeId + '" onclick="event.stopPropagation(); clearBgmTrackAnalysis(this.dataset.trackId)" class="px-2 py-1 text-xs font-semibold rounded-lg bg-subtle hover:bg-accent-soft text-accent border border-line hover:border-ink transition cursor-pointer" title="清除标签，下次自动配乐时重新听歌分析">🔄</button>' : '') +
+            '<button type="button" data-track-id="' + safeId + '" onclick="event.stopPropagation(); deleteBgmTrack(this.dataset.trackId)" class="px-2 py-1 text-xs font-semibold rounded-lg bg-subtle hover:bg-danger-soft text-danger border border-line hover:border-danger-line transition cursor-pointer" title="从当前工程删除该 BGM">🗑</button>' +
           '</div>' +
         '</div>';
       }).join('');
@@ -232,10 +279,10 @@ let bgmWorkbenchState = {
       }
       wrap.classList.remove('hidden');
       list.innerHTML = recs.map((r) =>
-        '<div class="p-2.5 rounded-xl bg-gray-900/70 border border-purple-500/25 space-y-0.5">' +
-          '<div class="text-[11px] font-bold text-purple-200">' + escapeHtml(r.title) + ' <span class="text-[10px] font-mono text-amber-300">(' + escapeHtml(r.bpm_range || '') + ')</span></div>' +
-          (r.instrumentation ? '<div class="text-[10px] text-gray-300">乐器：' + escapeHtml(r.instrumentation) + '</div>' : '') +
-          (r.fit_reason ? '<div class="text-[10px] text-gray-400">' + escapeHtml(r.fit_reason) + '</div>' : '') +
+        '<div class="p-2.5 rounded-xl bg-subtle border border-accent-line space-y-0.5">' +
+          '<div class="text-[11px] font-bold text-accent">' + escapeHtml(r.title) + ' <span class="text-[10px] font-mono text-warn">(' + escapeHtml(r.bpm_range || '') + ')</span></div>' +
+          (r.instrumentation ? '<div class="text-[10px] text-ink-secondary">乐器：' + escapeHtml(r.instrumentation) + '</div>' : '') +
+          (r.fit_reason ? '<div class="text-[10px] text-ink-muted">' + escapeHtml(r.fit_reason) + '</div>' : '') +
         '</div>'
       ).join('');
     }
@@ -317,10 +364,10 @@ let bgmWorkbenchState = {
       if (badge) {
         badge.textContent = '参数检查（未试听成片）';
         badge.className = audit.grade === 'A+' || audit.grade === 'A'
-          ? 'px-2 py-0.5 rounded text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+          ? 'px-2 py-0.5 rounded text-[10px] font-black bg-ok-soft text-ok border border-ok-line'
           : (audit.grade === '待配置'
-            ? 'px-2 py-0.5 rounded text-[10px] font-black bg-gray-800 text-gray-300 border border-gray-700'
-            : 'px-2 py-0.5 rounded text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/40');
+            ? 'px-2 py-0.5 rounded text-[10px] font-black bg-subtle text-ink-secondary border border-line'
+            : 'px-2 py-0.5 rounded text-[10px] font-black bg-warn-soft text-warn border border-warn-line');
       }
       const sumEl = document.getElementById('bgmAuditSummary');
       const dEl = document.getElementById('bgmAuditDucking');
@@ -382,6 +429,21 @@ let bgmWorkbenchState = {
       renderBgmAuditPanel();
     }
 
+    function onBgmSegmentTrackChange(idx, trackId) {
+      const segs = bgmWorkbenchState.config?.segments;
+      if (!segs || !segs[idx]) return;
+      segs[idx].track_id = String(trackId || '').trim();
+      renderBgmAuditPanel();
+    }
+
+    function onBgmSegmentStartSecChange(idx, sec) {
+      const segs = bgmWorkbenchState.config?.segments;
+      if (!segs || !segs[idx]) return;
+      const num = Math.max(0, Math.round(Number(sec) || 0));
+      segs[idx].track_start_ms = num * 1000;
+      renderBgmAuditPanel();
+    }
+
     function onBgmSettingsInput() {
       const cfg = bgmWorkbenchState.config;
       if (!cfg) return;
@@ -401,46 +463,68 @@ let bgmWorkbenchState = {
     }
 
     async function handleBgmFileUpload(input) {
-      const file = input?.files?.[0];
-      if (!file) return;
+      const files = Array.from(input?.files || []);
+      if (files.length === 0) return;
       const btn = document.getElementById('btnUploadBgm');
       if (btn) {
         btn.disabled = true;
-        btn.textContent = '⏳ 上传解析中...';
       }
+      let uploadedCount = 0;
+      const failures = [];
       try {
-        const dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result);
-          reader.onerror = () => reject(new Error('读取本地文件失败'));
-          reader.readAsDataURL(file);
-        });
-        const res = await fetch('/api/bgm/upload?project=' + encodeURIComponent(activeProjectId), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            projectId: activeProjectId,
-            fileName: file.name,
-            dataUrl,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          showToast('❌ 上传失败: ' + (data.error || res.status));
-          return;
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          if (btn) {
+            btn.textContent = files.length > 1
+              ? ('⏳ 上传中 (' + (i + 1) + '/' + files.length + ')...')
+              : '⏳ 上传解析中...';
+          }
+          try {
+            const dataUrl = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result);
+              reader.onerror = () => reject(new Error('读取本地文件失败'));
+              reader.readAsDataURL(file);
+            });
+            const res = await fetch('/api/bgm/upload?project=' + encodeURIComponent(activeProjectId), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                projectId: activeProjectId,
+                fileName: file.name,
+                dataUrl,
+              }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+              failures.push(file.name + ': ' + (data.error || res.status));
+              continue;
+            }
+            bgmWorkbenchState = {
+              config: data.config,
+              modelInfo: data.modelInfo,
+              totalDurationMs: data.totalDurationMs || 0,
+              scenesCount: data.scenesCount || 0,
+            };
+            uploadedCount++;
+          } catch (err) {
+            failures.push(file.name + ': ' + err.message);
+          }
         }
-        bgmWorkbenchState = {
-          config: data.config,
-          modelInfo: data.modelInfo,
-          totalDurationMs: data.totalDurationMs || 0,
-          scenesCount: data.scenesCount || 0,
-        };
-        renderBgmModal();
-        showToast('✅ 已上传并选中 BGM：' + file.name);
-      } catch (err) {
-        showToast('❌ 上传异常: ' + err.message);
+        if (uploadedCount > 0) {
+          renderBgmModal();
+        }
+        if (failures.length === 0) {
+          showToast(files.length === 1
+            ? ('✅ 已上传并选中 BGM：' + files[0].name)
+            : ('✅ 已批量上传 ' + uploadedCount + ' 首 BGM 到全局共享曲库'));
+        } else if (uploadedCount > 0) {
+          showToast('⚠️ 成功上传 ' + uploadedCount + ' 首，失败 ' + failures.length + ' 首：' + failures[0]);
+        } else {
+          showToast('❌ 上传失败: ' + failures[0]);
+        }
       } finally {
-        input.value = '';
+        if (input) input.value = '';
         if (btn) {
           btn.disabled = false;
           btn.textContent = '📤 上传本地 BGM';
@@ -449,7 +533,7 @@ let bgmWorkbenchState = {
     }
 
     async function deleteBgmTrack(trackId) {
-      if (!window.confirm('确定从当前工程删除这首 BGM 音频文件吗？')) return;
+      if (!window.confirm('确定删除这首 BGM 音频文件吗？删除后全局曲库及其他工程也将不再显示该曲目。')) return;
       try {
         stopBgmPreviewAudio();
         const res = await fetch('/api/bgm/delete-track?project=' + encodeURIComponent(activeProjectId), {
@@ -475,6 +559,31 @@ let bgmWorkbenchState = {
       }
     }
 
+    async function clearBgmTrackAnalysis(trackId) {
+      try {
+        const res = await fetch('/api/bgm/clear-track-analysis?project=' + encodeURIComponent(activeProjectId), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ projectId: activeProjectId, trackId }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showToast('❌ 清除标签失败: ' + (data.error || res.status));
+          return;
+        }
+        bgmWorkbenchState = {
+          config: data.config,
+          modelInfo: data.modelInfo,
+          totalDurationMs: data.totalDurationMs || 0,
+          scenesCount: data.scenesCount || 0,
+        };
+        renderBgmModal();
+        showToast('🔄 已清除该曲目标签，下次自动配乐时将重新听歌分析');
+      } catch (err) {
+        showToast('❌ 清除标签异常: ' + err.message);
+      }
+    }
+
     let bgmAutoPollToken = 0;
     async function pollAutoBgm(projectId) {
       const token = ++bgmAutoPollToken;
@@ -486,12 +595,21 @@ let bgmWorkbenchState = {
           const data = await r.json();
           const job = data.job || {};
           if (activeProjectId !== projectId) break;
-          if (status) status.textContent = job.error || job.progress || '上传音乐后点击按钮。';
+          if (status && (job.status === 'running' || job.status === 'error')) {
+            status.textContent = job.error || job.progress || '正在配乐中…';
+          }
           if (button) { button.disabled = job.status === 'running'; button.textContent = job.status === 'running' ? '⏳ AI 配乐中…' : '✨ AI 自动配乐'; }
           if (job.status !== 'running') {
             if (job.status === 'complete') {
               await loadBgmState();
-              if (status) status.textContent = job.compiledToRenderProps ? 'AI 配乐已应用到成片。请试听后再导出。' : '方案已保存，但尚未生成渲染配置，请检查工程素材。';
+              const reuseNote = (typeof job.cachedCount === 'number' || typeof job.analyzedCount === 'number')
+                ? ('（复用 ' + (job.cachedCount || 0) + ' 首已有标签，新听 ' + (job.analyzedCount || 0) + ' 首）')
+                : '';
+              if (status) {
+                status.textContent = (job.compiledToRenderProps
+                  ? 'AI 配乐已应用到成片。请试听后再导出。'
+                  : '方案已保存，但尚未生成渲染配置，请检查工程素材。') + reuseNote;
+              }
             }
             break;
           }

@@ -1,5 +1,6 @@
 export const ROOT_DIR: string;
 export const PROJECTS_ROOT: string;
+export const SHARED_BGM_DIR: string;
 export interface ProjectPaths {
   projectId: string;
   projectDir: string;
@@ -18,6 +19,7 @@ export interface ProjectPaths {
   writerPromptsPath: string;
   finalScriptPath: string;
   materialsPath: string;
+  videoFileName: string;
   videoPath: string;
   audioDir: string;
   bgmDir: string;
@@ -27,4 +29,5 @@ export interface ProjectPaths {
 export function listProjectIds(): string[];
 export function defaultProjectId(): string;
 export function getProjectPaths(projectId?: string): ProjectPaths;
+export function resolveProjectVideoPath(pathsOrProjectId: string | Pick<ProjectPaths, 'projectId' | 'outputDir' | 'videoPath'>): string | null;
 export function resolveProject(argv?: string[]): ProjectPaths & { availableProjects: string[] };

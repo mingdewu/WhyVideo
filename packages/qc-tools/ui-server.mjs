@@ -1,21 +1,37 @@
 import http from 'http';
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import { PORT, defaultProjectId, MIME_TYPES, rootDir, getPaths } from './ui-server/lib/config.mjs';
-import { listProjects } from './ui-server/lib/project-store.mjs';
+import { PORT, getPaths } from './ui-server/lib/config.mjs';
+import { PROJECTS_ROOT, SHARED_BGM_DIR, getSharedBgmDirectory } from './project-paths.mjs';
+import { syncExistingProjectsToSharedBgm } from './bgm-manager.mjs';
 import { handleAudioRenderRoutes } from './ui-server/routes/audio-render-routes.mjs';
 import { handleWriterRoutes } from './ui-server/routes/writer-routes.mjs';
 import { handleProducerRoutes } from './ui-server/routes/producer-routes.mjs';
 import { handleProviderRoutes } from './ui-server/routes/provider-routes.mjs';
 import { handlePublishRoutes } from './ui-server/routes/publish-routes.mjs';
+import { handleYoutubeOAuthRoutes } from './ui-server/routes/youtube-oauth-routes.mjs';
 import { handleMediaRoutes } from './ui-server/routes/media-routes.mjs';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const studioPublicDir = path.join(__dirname, 'ui-server', 'public');
+import { handleAuth, accountStore } from './ui-server/lib/auth.mjs';
+import {
+  handlePexelsExtensionBridge,
+  startPexelsPickSession,
+  getPexelsPickStatus,
+} from './ui-server/lib/pexels-pick-relay.mjs';
+import { handleEditRoutes, protectProjectWrite } from './ui-server/lib/edit-service.mjs';
+import { readSharedServices, withSharedServices, setSharedRuntimeUser, setSharedProjectOwner } from './ui-server/lib/shared-services.mjs';
+import { handleSharedServiceRoutes } from './ui-server/routes/shared-service-routes.mjs';
+import { renderMainHtml, serveStudioAsset, serveProjectMedia } from './ui-server/lib/static-assets.mjs';
+import {
+  GLOBAL_ROUTES,
+  isYoutubeRoute,
+  handlePreviewProxy,
+  authorizeSpecialRoutes,
+  parseRequestBody,
+  resolveAndAuthorizeProject,
+  injectSharedServiceCredentials,
+  attachRevisionHeader,
+} from './ui-server/lib/request-guard.mjs';
 
 const routeHandlers = [
+  handleYoutubeOAuthRoutes,
   handlePublishRoutes,
   handleAudioRenderRoutes,
   handleWriterRoutes,
@@ -24,105 +40,61 @@ const routeHandlers = [
   handleMediaRoutes,
 ];
 
-function renderMainHtml(curProjectId = defaultProjectId) {
-  const serverProjects = listProjects();
-  const serverOptions = serverProjects
-    .map((project) => {
-      const selected = project.id === curProjectId ? ' selected' : '';
-      const safeId = String(project.id).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-      const safeTitle = String(project.title || project.id).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-      return `<option value="${safeId}"${selected}>${safeTitle} (${safeId})</option>`;
-    })
-    .join('\n');
-  const templateHtml = fs.readFileSync(path.join(studioPublicDir, 'index.html'), 'utf8')
-    .replace(/  <!--PARTIAL:([a-z-]+)-->\n\n/gm, (_, name) =>
-      fs.readFileSync(path.join(studioPublicDir, 'partials', name + '.html'), 'utf8'));
-  return templateHtml
-    .replace('<!--SERVER_PROJECT_OPTIONS-->', () => serverOptions)
-    .replace('<!--SERVER_DEFAULT_PROJECT-->', () => `<script>window.STUDIO_DEFAULT_PROJECT_ID = ${JSON.stringify(defaultProjectId).replace(/</g, '\\u003c')};</script>`);
-}
-
-function serveStudioAsset(pathname, res) {
-  let relPath = '';
-  try {
-    relPath = decodeURIComponent(pathname.slice('/studio/'.length));
-  } catch (e) {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Not Found');
-    return;
-  }
-
-  const filePath = path.resolve(studioPublicDir, relPath);
-  if (filePath.startsWith(studioPublicDir + path.sep) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-    const ext = path.extname(filePath).toLowerCase();
-    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-    res.writeHead(200, {
-      'Content-Type': contentType,
-      'Cache-Control': 'no-cache',
-    });
-    fs.createReadStream(filePath).pipe(res);
-    return;
-  }
-
-  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-  res.end('Not Found');
-}
-
-function serveProjectMedia(req, res, pathname, queryProject) {
-  let decodedPathname = pathname;
-  try {
-    decodedPathname = decodeURIComponent(pathname);
-  } catch (e) {}
-
-  const parts = decodedPathname.split('/').filter(Boolean);
-  let proj = queryProject;
-  let relSubPath = '';
-
-  if (parts.length >= 3 && listProjects().some((p) => p.id === parts[1])) {
-    proj = parts[1];
-    relSubPath = parts.slice(2).join('/');
-  } else {
-    relSubPath = parts.slice(1).join('/');
-  }
-
-  const baseDir = path.resolve(rootDir, 'projects', proj, parts[0]);
-  const filePath = path.resolve(baseDir, relSubPath);
-  if (filePath.startsWith(baseDir + path.sep) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-    const ext = path.extname(filePath).toLowerCase();
-    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-    const stat = fs.statSync(filePath);
-
-    const range = req.headers.range;
-    if (range) {
-      const rParts = range.replace(/bytes=/, '').split('-');
-      const start = parseInt(rParts[0], 10);
-      const end = rParts[1] ? parseInt(rParts[1], 10) : stat.size - 1;
-      const chunksize = end - start + 1;
-      const file = fs.createReadStream(filePath, { start, end });
-      res.writeHead(206, {
-        'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-        'Accept-Ranges': 'bytes',
-        'Content-Length': chunksize,
-        'Content-Type': contentType,
-      });
-      return file.pipe(res);
-    }
-    res.writeHead(200, { 'Content-Length': stat.size, 'Content-Type': contentType });
-    return fs.createReadStream(filePath).pipe(res);
-  }
-
-  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-  return res.end('Not Found');
-}
-
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const pathname = url.pathname;
-  const queryProject = url.searchParams.get('project') || defaultProjectId;
-  const paths = getPaths(queryProject);
-  const ctx = { url, pathname, queryProject, paths };
 
   try {
+    if (await handlePexelsExtensionBridge(req, res, url, pathname)) return;
+    if (await handleAuth(req, res, pathname)) return;
+    setSharedRuntimeUser(req.user);
+    if (await handleEditRoutes(req, res, url)) return;
+    if (await handleSharedServiceRoutes(req, res, pathname)) return;
+  } catch (err) {
+    console.error(err);
+    res.writeHead(500);
+    return res.end('服务器错误');
+  }
+
+  if (await handlePreviewProxy(req, res, url, pathname)) return;
+
+  const { blocked, oauthAdmin } = authorizeSpecialRoutes(req, res, pathname);
+  if (blocked) return;
+
+  const parsed = await parseRequestBody(req, res);
+  if (!parsed.ok) return;
+  const body = parsed.body;
+
+  const { allowed, queryProject, creating } = resolveAndAuthorizeProject(req, res, url, pathname, body);
+  if (!allowed) return;
+
+  const shared = readSharedServices();
+  if (req.user) setSharedProjectOwner(accountStore.getProjectOwner(queryProject));
+  injectSharedServiceCredentials(req, url, pathname, body, shared, { creating, oauthAdmin });
+
+  const ctx = { url, pathname, queryProject, paths: getPaths(queryProject) };
+  const skipWriteLock = GLOBAL_ROUTES.has(pathname) || isYoutubeRoute(pathname);
+
+  try {
+    if (req.method === 'POST' && pathname === '/api/pexels-pick/start') {
+      const started = startPexelsPickSession({
+        projectId: body.projectId || queryProject,
+        rowIdx: Number(body.rowIdx),
+      });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify(started));
+    }
+    if (req.method === 'GET' && pathname === '/api/pexels-pick/status') {
+      const status = getPexelsPickStatus(
+        url.searchParams.get('token'),
+        url.searchParams.get('consume') === '1'
+      );
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify(status));
+    }
+    if (!skipWriteLock && await protectProjectWrite(req, res, url, queryProject)) return;
+    attachRevisionHeader(req, res, pathname, queryProject);
+
     for (const handle of routeHandlers) {
       if ((await handle(req, res, ctx)) || res.writableEnded) return;
     }
@@ -130,24 +102,39 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname.startsWith('/studio/')) {
       return serveStudioAsset(pathname, res);
     }
-
     if (pathname.startsWith('/output/') || pathname.startsWith('/public/')) {
       return serveProjectMedia(req, res, pathname, queryProject);
     }
+    if (pathname.startsWith('/api/')) {
+      res.writeHead(404);
+      return res.end('接口不存在');
+    }
 
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(renderMainHtml(queryProject));
+    res.end(renderMainHtml(queryProject, req.user));
   } catch (err) {
     console.error(err);
     res.writeHead(500, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: String(err.message || err) }));
+  } finally {
+    req.finishProjectWrite?.();
   }
-});
+}
+
+const server = http.createServer((req, res) =>
+  withSharedServices(null, () =>
+    handleRequest(req, res).catch((error) => {
+      console.error(error);
+      if (!res.headersSent) res.writeHead(500);
+      res.end('服务器错误');
+    })
+  )
+);
 
 function startServer(portToTry) {
   server.once('error', (err) => {
-    if (err.code === 'EADDRINUSE' && portToTry === 4000) {
-      startServer(4200);
+    if (err.code === 'EADDRINUSE' && portToTry === 4200) {
+      startServer(4300);
     } else {
       throw err;
     }
@@ -159,4 +146,6 @@ function startServer(portToTry) {
     console.log(`=============================================================\n`);
   });
 }
+
+syncExistingProjectsToSharedBgm(PROJECTS_ROOT, SHARED_BGM_DIR, getSharedBgmDirectory);
 startServer(Number(PORT));

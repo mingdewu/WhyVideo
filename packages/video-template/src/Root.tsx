@@ -60,7 +60,7 @@ function metadataFor(isFinalRender: boolean): CalculateMetadataFunction<StudioCo
   return async ({ props, abortSignal }) => {
     let loadedProps: RenderPropsType = props;
     if (!props.timeline_tracks?.length) {
-      const response = await fetch(staticFile("render-props.json"), { signal: abortSignal });
+      const response = await fetch(staticFile("render-props.json"), { signal: abortSignal, cache: "no-store" });
       if (!response.ok) throw new Error(`无法加载渲染参数：${response.status}`);
       loadedProps = await response.json() as RenderPropsType;
     }
@@ -76,7 +76,7 @@ function metadataFor(isFinalRender: boolean): CalculateMetadataFunction<StudioCo
 
 export const RemotionRoot: React.FC = () => (
   <>
-    {[false, true].map(isFinalRender => {
+    {[true, false].map(isFinalRender => {
       const defaultProps: StudioCompositionProps = { ...GENERIC_DEFAULT_PROPS, isFinalRender };
       return <Composition<CompositionSchema, StudioCompositionProps>
         key={String(isFinalRender)}
