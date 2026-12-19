@@ -525,9 +525,9 @@
 
   <!-- ✨ 全篇文案 AI 修复器独立弹窗 (De-AI Humanizer) -->
   <div id="humanizeWorkbenchModal" onclick="if(event.target===this) closeHumanizeWorkbenchModal()" class="studio-modal fixed inset-0 bg-backdrop backdrop-blur-sm z-40 flex items-center justify-center p-3 sm:p-5 hidden" role="dialog" aria-modal="true" aria-labelledby="humanizeWorkbenchModalTitle">
-    <div class="card w-full max-w-2xl p-5 rounded-2xl border border-accent-line shadow-2xl flex flex-col gap-4 bg-subtle">
+    <div class="card w-full max-w-3xl max-h-[90vh] p-5 rounded-2xl border border-accent-line shadow-2xl flex flex-col gap-4 bg-subtle">
       <!-- Header -->
-      <div class="flex items-center justify-between gap-2 pb-3 border-b border-line">
+      <div class="flex items-center justify-between gap-2 pb-3 border-b border-line shrink-0">
         <div class="flex items-center gap-2 flex-wrap">
           <h3 id="humanizeWorkbenchModalTitle" class="text-base font-black text-accent flex items-center gap-1.5">
             <span>✨ 全篇文案 AI 修复器 (De-AI Humanizer)</span>
@@ -540,37 +540,118 @@
       </div>
 
       <!-- Body -->
-      <div class="studio-modal-content overflow-y-auto space-y-4 text-xs">
+      <div class="studio-modal-content overflow-y-auto space-y-3.5 text-xs pr-0.5">
         <p class="text-ink-secondary leading-relaxed">
-          物理斩断 AI 八股套话，打碎长难句建立呼吸感，注入生动生活类比与幽默感；修复完成后会在主区展示 GitHub 风格对比，确认前不会覆盖原定稿。
+          已接入 <b class="text-ink">6 个 GitHub 开源 MIT 去 AI 味 Skill</b>（另含多 Skill 融合与内置极速版），可在下方自由切换引擎、强度与口播风格；修复完成后展示 GitHub 风格对比，确认前不会覆盖原定稿。
         </p>
 
-        <!-- 人设语态选择 -->
-        <div class="p-3 rounded-xl bg-subtle border border-line space-y-2.5">
-          <div class="font-bold text-ink">🎭 选择修复人设语态：</div>
+        <!-- 1. GitHub 去 AI 味 Skill 引擎（8 选 1） -->
+        <div class="p-3 rounded-xl bg-surface border border-line space-y-2.5">
+          <div class="font-bold text-ink">🧩 选择 GitHub 去 AI 味 Skill 引擎（8 选 1）：</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            <button type="button" id="btnHumanizeSkill_humanizer_zh" onclick="selectHumanizeSkill('humanizer_zh')" class="px-2.5 py-2 rounded-lg text-left transition cursor-pointer bg-action text-ink-inverse shadow border border-transparent">
+              <div class="text-xs font-bold leading-snug">Humanizer-zh</div>
+              <div class="text-[10px] opacity-85 mt-0.5">25k★ · 31项中文规则</div>
+            </button>
+            <button type="button" id="btnHumanizeSkill_shuorenhua" onclick="selectHumanizeSkill('shuorenhua')" class="px-2.5 py-2 rounded-lg text-left transition cursor-pointer bg-subtle text-ink-secondary hover:text-ink border border-line">
+              <div class="text-xs font-bold leading-snug">说人话</div>
+              <div class="text-[10px] text-ink-muted mt-0.5">3.1k★ · 保留口气</div>
+            </button>
+            <button type="button" id="btnHumanizeSkill_qu_ai_wei" onclick="selectHumanizeSkill('qu_ai_wei')" class="px-2.5 py-2 rounded-lg text-left transition cursor-pointer bg-subtle text-ink-secondary hover:text-ink border border-line">
+              <div class="text-xs font-bold leading-snug">qu-ai-wei</div>
+              <div class="text-[10px] text-ink-muted mt-0.5">1.1k★ · 结构重写</div>
+            </button>
+            <button type="button" id="btnHumanizeSkill_remove_ai_flavor" onclick="selectHumanizeSkill('remove_ai_flavor')" class="px-2.5 py-2 rounded-lg text-left transition cursor-pointer bg-subtle text-ink-secondary hover:text-ink border border-line">
+              <div class="text-xs font-bold leading-snug">句式壳清理</div>
+              <div class="text-[10px] text-ink-muted mt-0.5">轻量 · 专治套壳</div>
+            </button>
+            <button type="button" id="btnHumanizeSkill_blader_humanizer" onclick="selectHumanizeSkill('blader_humanizer')" class="px-2.5 py-2 rounded-lg text-left transition cursor-pointer bg-subtle text-ink-secondary hover:text-ink border border-line">
+              <div class="text-xs font-bold leading-snug">Humanizer 原版</div>
+              <div class="text-[10px] text-ink-muted mt-0.5">82k★ · 鼻祖标杆</div>
+            </button>
+            <button type="button" id="btnHumanizeSkill_stop_slop" onclick="selectHumanizeSkill('stop_slop')" class="px-2.5 py-2 rounded-lg text-left transition cursor-pointer bg-subtle text-ink-secondary hover:text-ink border border-line">
+              <div class="text-xs font-bold leading-snug">Stop-Slop</div>
+              <div class="text-[10px] text-ink-muted mt-0.5">19.7k★ · 极简去水词</div>
+            </button>
+            <button type="button" id="btnHumanizeSkill_hybrid_video" onclick="selectHumanizeSkill('hybrid_video')" class="px-2.5 py-2 rounded-lg text-left transition cursor-pointer bg-subtle text-ink-secondary hover:text-ink border border-line">
+              <div class="text-xs font-bold leading-snug">多 Skill 融合</div>
+              <div class="text-[10px] text-ink-muted mt-0.5">口播增强 · 三合精修</div>
+            </button>
+            <button type="button" id="btnHumanizeSkill_classic_whyvideo" onclick="selectHumanizeSkill('classic_whyvideo')" class="px-2.5 py-2 rounded-lg text-left transition cursor-pointer bg-subtle text-ink-secondary hover:text-ink border border-line">
+              <div class="text-xs font-bold leading-snug">经典原版 (W7)</div>
+              <div class="text-[10px] text-ink-muted mt-0.5">极速 · 最省 Token</div>
+            </button>
+          </div>
+          <div id="humanizeSkillInfoBar" class="p-2.5 rounded-lg bg-subtle border border-line text-[11px] text-ink-secondary space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <a href="https://github.com/op7418/Humanizer-zh" target="_blank" rel="noopener noreferrer" class="font-mono font-bold text-accent hover:underline">op7418/Humanizer-zh</a>
+              <span class="px-1.5 py-0.5 rounded bg-ok-soft text-ok border border-ok-line text-[10px] font-bold">MIT</span>
+              <span class="font-mono text-[10px] text-ink-muted">.agents/skills/humanizer-zh/SKILL.md</span>
+            </div>
+            <div class="leading-relaxed">基于 blader/humanizer v3.0 汉化重构的 31 项中文 AI 痕迹检查点（A–F 组），强调克制保真、不乱编数据、不盲目套黑名单。</div>
+          </div>
+        </div>
+
+        <!-- 2. 修改强度 -->
+        <div class="p-3 rounded-xl bg-surface border border-line space-y-2">
+          <div class="font-bold text-ink">🎚️ 修改强度：</div>
           <div class="flex flex-wrap items-center gap-2">
-            <button type="button" id="btnStyleHumor" onclick="selectHumanizeStyle('humorous')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-action text-ink-inverse transition shadow cursor-pointer">
-              🎭 幽默风趣主播型 (推荐)
+            <button type="button" id="btnHumanizeIntensity_light" onclick="selectHumanizeIntensity('light')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-subtle text-ink-muted hover:text-ink border border-line transition cursor-pointer">
+              🪶 轻度去痕 (保原稿)
             </button>
-            <button type="button" id="btnStyleSuspense" onclick="selectHumanizeStyle('suspense')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-surface text-ink-muted hover:text-ink border border-line transition cursor-pointer">
-              💡 睿智悬疑反转型
+            <button type="button" id="btnHumanizeIntensity_balanced" onclick="selectHumanizeIntensity('balanced')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-action text-ink-inverse transition shadow cursor-pointer">
+              ⚖️ 标准去AI味 (推荐)
             </button>
-            <button type="button" id="btnStyleColloquial" onclick="selectHumanizeStyle('colloquial')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-surface text-ink-muted hover:text-ink border border-line transition cursor-pointer">
+            <button type="button" id="btnHumanizeIntensity_deep" onclick="selectHumanizeIntensity('deep')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-subtle text-ink-muted hover:text-ink border border-line transition cursor-pointer">
+              🔥 深度结构重构
+            </button>
+          </div>
+        </div>
+
+        <!-- 3. 目标口播风格 / 语态 -->
+        <div class="p-3 rounded-xl bg-surface border border-line space-y-2">
+          <div class="font-bold text-ink">🎭 目标口播风格 / 语态：</div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="btnStylePreserveOriginal" onclick="selectHumanizeStyle('preserve_original')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-action text-ink-inverse transition shadow cursor-pointer">
+              🎯 保留原声 · 纯去AI味 (推荐)
+            </button>
+            <button type="button" id="btnStyleDocumentary" onclick="selectHumanizeStyle('documentary')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-subtle text-ink-muted hover:text-ink border border-line transition cursor-pointer">
+              🎬 冷静纪录片考证风
+            </button>
+            <button type="button" id="btnStyleDeepExplainer" onclick="selectHumanizeStyle('deep_explainer')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-subtle text-ink-muted hover:text-ink border border-line transition cursor-pointer">
+              🧠 硬核深度拆解风
+            </button>
+            <button type="button" id="btnStyleStoryteller" onclick="selectHumanizeStyle('storyteller')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-subtle text-ink-muted hover:text-ink border border-line transition cursor-pointer">
+              📖 沉浸故事讲述风
+            </button>
+            <button type="button" id="btnStyleHumor" onclick="selectHumanizeStyle('humorous')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-subtle text-ink-muted hover:text-ink border border-line transition cursor-pointer">
+              🎭 幽默风趣主播风
+            </button>
+            <button type="button" id="btnStyleSuspense" onclick="selectHumanizeStyle('suspense')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-subtle text-ink-muted hover:text-ink border border-line transition cursor-pointer">
+              💡 睿智悬疑反转风
+            </button>
+            <button type="button" id="btnStyleColloquial" onclick="selectHumanizeStyle('colloquial')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-subtle text-ink-muted hover:text-ink border border-line transition cursor-pointer">
               ☕ 亲切老友大白话
             </button>
           </div>
         </div>
 
-        <!-- 清洗准则指示徽章 -->
-        <div class="flex items-center gap-2 text-[11px] text-ink-muted flex-wrap">
-          <span class="px-2 py-1 rounded-lg bg-surface border border-line text-danger">🚫 严禁“不可否认/总而言之”</span>
-          <span class="px-2 py-1 rounded-lg bg-surface border border-line text-info">✂️ 18字长句碎化</span>
-          <span class="px-2 py-1 rounded-lg bg-surface border border-line text-warn">💡 注入生活幽默比喻</span>
+        <!-- 4. 高级控制 -->
+        <div class="p-3 rounded-xl bg-surface border border-line space-y-2.5">
+          <div class="font-bold text-ink">🔁 高级控制：</div>
+          <label class="flex items-start gap-2 cursor-pointer select-none text-ink-secondary">
+            <input type="checkbox" id="chkHumanizeTwoPass" onchange="toggleHumanizeTwoPass()" class="mt-0.5 accent-violet-500 cursor-pointer" />
+            <span>开启二轮去 AI 自检精修 <span class="text-ink-muted">(blader/humanizer 双轮机制 · 专查残留句式壳与事实偏差，更彻底，耗时约 ×2)</span></span>
+          </label>
+          <div class="space-y-1">
+            <label for="wHumanizeCustomInstruction" class="block text-[11px] font-bold text-ink-secondary">附加禁词 / 改稿约束 / 参考样稿（可选）：</label>
+            <textarea id="wHumanizeCustomInstruction" rows="2" placeholder="例如：禁止出现“你猜怎么着/本质上”；或粘贴 2~3 句你喜欢的博主原话用来校准声口…" class="w-full rounded-lg bg-subtle border border-line p-2 text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent-line resize-y"></textarea>
+          </div>
         </div>
       </div>
 
       <!-- Footer -->
-      <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-line">
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-line shrink-0">
         <div class="flex items-center gap-2">
           <button type="button" onclick="closeHumanizeWorkbenchModal()" class="px-3.5 py-1.5 text-xs font-bold rounded-xl border border-line text-ink-secondary hover:text-ink transition cursor-pointer">
             关闭

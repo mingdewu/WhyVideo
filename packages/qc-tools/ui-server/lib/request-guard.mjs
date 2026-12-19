@@ -22,6 +22,7 @@ export const GLOBAL_ROUTES = new Set([
   '/api/pexels-pick/start',
   '/api/pexels-pick/status',
   '/api/preview-script-segmentation',
+  '/api/writer/humanize-skills',
   '/api/writer/create-blank-project',
   '/api/import-script-project',
 ]);

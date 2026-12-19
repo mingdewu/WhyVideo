@@ -38,6 +38,16 @@ import {
   executeEditorialRevision,
   applyEditorialRevision,
 } from '../lib/writer-revision.mjs';
+import {
+  DEFAULT_HUMANIZE_SKILL_ID,
+  DEFAULT_HUMANIZE_STYLE_ID,
+  DEFAULT_HUMANIZE_INTENSITY_ID,
+  loadHumanizeSkillGuide,
+  resolveHumanizeStyle,
+  resolveHumanizeIntensity,
+  getHumanizeOptionsPayload,
+  buildTwoPassAuditPrompts,
+} from '../lib/humanize-skills.mjs';
 
 /**
  * 针对总—分—总结构，基于大纲与各章核心内容独立合成完整的开篇（opening）与统筹终局（ending）。
@@ -979,10 +989,26 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
     return res.end(JSON.stringify({ ok: true, finalScript, usedFallback: useDraftMerge }));
   }
 
-  // 0.13 AI 全篇文案修复器 (De-AI Humanizer · 分章/分块防截断重构)
+  // 0.12.9 获取本地已安装的去 AI 味 Skill 与预设选项
+  if (req.method === 'GET' && pathname === '/api/writer/humanize-skills') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    return res.end(JSON.stringify({ ok: true, ...getHumanizeOptionsPayload() }));
+  }
+
+  // 0.13 AI 全篇文案修复器 (De-AI Humanizer · GitHub Skill 驱动 + 分章/分块 + 可选二轮自检)
   if (req.method === 'POST' && pathname === '/api/writer/ai/humanize-script') {
     const body = await readBody(req);
-    const { content, style = 'humorous', model, apiKey, baseUrl } = body;
+    const {
+      content,
+      skillId = DEFAULT_HUMANIZE_SKILL_ID,
+      style = DEFAULT_HUMANIZE_STYLE_ID,
+      intensity = DEFAULT_HUMANIZE_INTENSITY_ID,
+      twoPass = false,
+      customInstruction = '',
+      model,
+      apiKey,
+      baseUrl,
+    } = body;
 
     if (!content || !content.trim()) {
       res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1002,14 +1028,13 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       } catch (e) {}
     }
 
-    let styleGuide = '';
-    if (style === 'humorous') {
-      styleGuide = '【幽默风趣主播型（推荐）】：自带机智幽默、巧妙通俗比喻、适度反讽与接地气调侃。把枯燥死板的理论、年代与机制，用大家听得懂且能会心一笑的生活段子讲透，像朋友在深夜夜宵摊聊一件荒诞又精彩的传奇；多用反差调侃与比喻，不要写成冷峻破案风。';
-    } else if (style === 'suspense') {
-      styleGuide = '【睿智悬疑反转型】：冷峻克制、刀刀见血、极强推理张力！严禁使用“咱们/老铁/聊大白话”这类松散闲聊口吻或插科打诨的幽默段子。必须多用极短停顿句、尖锐设问、层层剥笋式的逻辑反问与冷峻反转（类似顶级悬案/深度调查/思辨博主口吻），先制造反常识疑点，再一步步抖出令人脊背发凉或拍案叫绝的真相底牌。';
-    } else {
-      styleGuide = '【亲切老友大白话型】：彻底拔除任何书面公文八股与大词，也不要刻意装深沉或玩悬疑腔。语言极度朴实自然、家常坦诚，多用“你想啊”、“说白了”、“其实很简单”这类温和顺滑的口语连接，如同身边一个见多识广的老友在泡茶聊天，平实真诚地把事情讲明白。';
-    }
+    const skillGuide = loadHumanizeSkillGuide(skillId);
+    const styleSpec = resolveHumanizeStyle(style);
+    const intensitySpec = resolveHumanizeIntensity(intensity);
+    const trimmedCustom = String(customInstruction || '').trim();
+    const customBlock = trimmedCustom
+      ? `【用户补充改稿要求 / 参考声口样稿】：\n${trimmedCustom}`
+      : '';
 
     // 按章节分隔线、段落拆分，单块独立处理或小块合并（<= 2200字），彻底防止吞章或截断
     const sepBlocks = content.split(/\n+={10,}\n+/).map((b) => b.trim()).filter(Boolean);
@@ -1041,10 +1066,13 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
 
     const sanitizeLeakedPrompt = (txt) => {
       const cleaned = String(txt || '')
-        .replace(/<<<SCRIPT_CONTENT>>>|<<<END_SCRIPT_CONTENT>>>/g, '')
-        .replace(/(?:^|\n)(?:【第\s*\d+\s*章：风格定位】\n?)?:?【(?:幽默风趣主播型|睿智悬疑反转型|亲切老友大白话型)[^】]*】：[^\n]*\n*/g, '')
+        .replace(/<<<SCRIPT_CONTENT>>>|<<<END_SCRIPT_CONTENT>>>|<<<ORIGINAL_SCRIPT>>>|<<<END_ORIGINAL_SCRIPT>>>|<<<PASS1_DRAFT>>>|<<<END_PASS1_DRAFT>>>/g, '')
+        .replace(/(?:^|\n)(?:【第\s*\d+\s*章：风格定位】\n?)?:?【(?:保留原声|冷静纪录片考证风|硬核深度拆解风|沉浸故事讲述风|幽默风趣主播风|幽默风趣主播型|睿智悬疑反转风|睿智悬疑反转型|亲切老友大白话|亲切老友大白话型)[^】]*】：[^\n]*\n*/g, '')
         .replace(/(?:^|\n)【待修复的第\s*\d+\/\d+\s*部分文案】：\s*\n*/g, '')
-        .replace(/(?:^|\n)【风格定位】：[^\n]*\n*/g, '')
+        .replace(/(?:^|\n)【(?:风格定位|修改强度|当前驱动\s*Skill|用户补充改稿要求[^】]*)】：[^\n]*\n*/g, '')
+        .replace(/(?:^|\n)【门检】[^\n]*\n*/g, '')
+        .replace(/^终稿\s*\n+/, '')
+        .replace(/\n*\s*【(?:打磨报告|需作者确认)】[\s\S]*$/, '')
         .trim();
       return stripEditorialMetaCommentary(cleaned).text;
     };
@@ -1083,21 +1111,62 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
       return { text: sanitizeLeakedPrompt(trimmed), audit: null };
     };
 
+    const collectAudit = (auditObj, mergedRemovedPhrases, mergedEditedPatterns, counters) => {
+      const st = auditObj?.stats || auditObj || {};
+      if (Array.isArray(st.removed_ai_phrases)) {
+        st.removed_ai_phrases.forEach((p) => {
+          const v = String(p || '').trim();
+          if (v) mergedRemovedPhrases.add(v);
+        });
+      }
+      if (Array.isArray(st.edited_patterns)) {
+        st.edited_patterns.forEach((p) => {
+          const v = String(p || '').trim();
+          if (v) mergedEditedPatterns.add(v);
+        });
+      }
+      if (st.split_long_sentences_count) {
+        counters.splits += Number(st.split_long_sentences_count) || 0;
+      }
+      if (st.humorous_analogies_count) {
+        counters.analogies += Number(st.humorous_analogies_count) || 0;
+      }
+      if (auditObj?.audit_report) {
+        counters.lastReport = String(auditObj.audit_report).trim();
+      }
+    };
+
     try {
       const outParts = [];
       const mergedRemovedPhrases = new Set();
-      let totalSplits = 0;
-      let totalAnalogies = 0;
-      let lastReport = '';
+      const mergedEditedPatterns = new Set();
+      const counters = { splits: 0, analogies: 0, lastReport: '' };
+      let usedPass2Count = 0;
 
       for (let i = 0; i < chunks.length; i++) {
         const sys = renderWriterPrompt(paths.projectDir, 'W7_humanize', {
-          style_guide: styleGuide,
-          style_key: style,
+          style_guide: styleSpec.guide,
+          style_key: styleSpec.id,
+          skill_id: skillGuide.id,
+          skill_name: skillGuide.label,
+          skill_rules: skillGuide.rulesText || '（使用当前精简口播规则）',
+          intensity_guide: intensitySpec.guide,
+          custom_instruction: customBlock,
           chunk_index: i + 1,
           chunk_total: chunks.length,
         });
-        const chunkUser = `【风格定位】：${styleGuide}\n\n请修复以下第 ${i + 1}/${chunks.length} 部分文案（仅输出改写后的正文，严禁回显标记）：\n<<<SCRIPT_CONTENT>>>\n${chunks[i]}\n<<<END_SCRIPT_CONTENT>>>`;
+        const chunkUser = [
+          `【当前驱动 Skill】：${skillGuide.label}`,
+          `【修改强度】：${intensitySpec.short_label}`,
+          `【风格定位】：${styleSpec.short_label}`,
+          customBlock,
+          '',
+          `请编辑以下第 ${i + 1}/${chunks.length} 部分文案（仅输出改写后的纯口播正文与末尾 <<<AUDIT>>> 行，严禁回显输入标记或过程标签）：`,
+          '<<<SCRIPT_CONTENT>>>',
+          chunks[i],
+          '<<<END_SCRIPT_CONTENT>>>',
+        ].filter(Boolean).join('\n');
+
         const aiText = await callOpenRouterText(sys, chunkUser, {
           model: projectModel,
           apiKey: projectApiKey,
@@ -1116,25 +1185,74 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
           res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
           return res.end(JSON.stringify({ ok: false, error: `第 ${i + 1} 段返回文本异常膨胀 (${chunks[i].length} -> ${parsed.text.length} 字)，已拦截防止破坏原文！` }));
         }
-        outParts.push(parsed.text);
-        const a = parsed.audit;
-        const st = a?.stats || a || {};
-        if (Array.isArray(st.removed_ai_phrases)) st.removed_ai_phrases.forEach((p) => mergedRemovedPhrases.add(p));
-        if (st.split_long_sentences_count) totalSplits += Number(st.split_long_sentences_count) || 0;
-        if (st.humorous_analogies_count) totalAnalogies += Number(st.humorous_analogies_count) || 0;
-        if (a?.audit_report) lastReport = a.audit_report;
+
+        let finalChunkText = parsed.text;
+        collectAudit(parsed.audit, mergedRemovedPhrases, mergedEditedPatterns, counters);
+
+        if (Boolean(twoPass)) {
+          const pass2Prompts = buildTwoPassAuditPrompts({
+            skillName: skillGuide.label,
+            styleGuide: styleSpec.guide,
+            intensityGuide: intensitySpec.guide,
+            originalChunk: chunks[i],
+            pass1Text: parsed.text,
+            customInstruction: trimmedCustom,
+          });
+          const aiText2 = await callOpenRouterText(pass2Prompts.sys, pass2Prompts.user, {
+            model: projectModel,
+            apiKey: projectApiKey,
+            baseUrl: projectBaseUrl,
+            maxTokens: 6000,
+          });
+          const parsed2 = parseChunkOutput(aiText2);
+          const pass2Valid = parsed2.text
+            && parsed2.text.length >= 10
+            && !(chunks[i].length > 100 && parsed2.text.length > chunks[i].length * 1.65);
+          if (pass2Valid) {
+            finalChunkText = parsed2.text;
+            usedPass2Count += 1;
+            collectAudit(parsed2.audit, mergedRemovedPhrases, mergedEditedPatterns, counters);
+          }
+        }
+
+        outParts.push(finalChunkText);
       }
 
       const humanizedText = outParts.join('\n\n');
+      const deltaChars = humanizedText.length - content.length;
+      const pct = Math.round((Math.abs(deltaChars) / Math.max(1, content.length)) * 100);
+      const compressionRate = deltaChars < 0 ? `精简 ${pct}%` : deltaChars > 0 ? `微调 +${pct}%` : '0%';
+      const effectivePasses = usedPass2Count > 0 ? 2 : 1;
+
       const stats = {
         original_chars: content.length,
         humanized_chars: humanizedText.length,
-        compression_rate: `${Math.max(0, Math.round(((content.length - humanizedText.length) / Math.max(1, content.length)) * 100))}%`,
-        removed_ai_phrases: mergedRemovedPhrases.size > 0 ? Array.from(mergedRemovedPhrases) : ['总而言之', '不可否认', '值得注意的是'],
-        split_long_sentences_count: totalSplits || Math.max(15, Math.round(humanizedText.length / 160)),
-        humorous_analogies_count: totalAnalogies || Math.max(5, Math.round(humanizedText.length / 750)),
+        delta_chars: deltaChars,
+        compression_rate: compressionRate,
+        removed_ai_phrases: Array.from(mergedRemovedPhrases),
+        edited_patterns: Array.from(mergedEditedPatterns),
+        split_long_sentences_count: counters.splits,
+        humorous_analogies_count: counters.analogies,
+        passes: effectivePasses,
+        skill_id: skillGuide.id,
+        skill_name: skillGuide.label,
+        skill_source_repo: skillGuide.source_repo,
+        style_id: styleSpec.id,
+        style_label: styleSpec.short_label,
+        intensity_id: intensitySpec.id,
+        intensity_label: intensitySpec.short_label,
       };
-      const audit_report = lastReport || `已完成全篇 ${chunks.length} 个区块真人声学与人设风格重构，节奏紧凑、听感自然！`;
+      const meta = {
+        skill_id: skillGuide.id,
+        skill_name: skillGuide.label,
+        skill_source_repo: skillGuide.source_repo,
+        style: styleSpec.id,
+        intensity: intensitySpec.id,
+        two_pass: Boolean(twoPass),
+        passes: effectivePasses,
+      };
+      const audit_report = counters.lastReport
+        || `已完成全篇 ${chunks.length} 个区块编辑（${skillGuide.short_label} · ${intensitySpec.short_label} · ${styleSpec.short_label} · ${effectivePasses}轮）。`;
 
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       return res.end(
@@ -1143,6 +1261,7 @@ export async function handleWriterRoutes(req, res, { url, pathname, queryProject
           result: {
             humanized_text: humanizedText,
             stats,
+            meta,
             audit_report,
           },
         })
