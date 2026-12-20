@@ -1,30 +1,145 @@
 // writer-humanize.js — shared classic-script scope; loaded before studio initialization.
-let selectedHumanizeStyle = 'humorous';
+let selectedHumanizeSkill = 'humanizer_zh';
+    let selectedHumanizeStyle = 'preserve_original';
+    let selectedHumanizeIntensity = 'balanced';
+    let selectedHumanizeTwoPass = false;
+    let humanizeCatalogCache = null;
     let rawScriptBackupBeforeHumanize = '';
     let latestHumanizedText = '';
     let humanizeDiffMode = 'split';
     let pendingHumanizeMeta = null;
 
+    const HUMANIZE_SKILL_LABELS = {
+      humanizer_zh: 'Humanizer-zh',
+      shuorenhua: '说人话',
+      qu_ai_wei: 'qu-ai-wei',
+      remove_ai_flavor: '句式壳清理',
+      blader_humanizer: 'Humanizer原版',
+      stop_slop: 'Stop-Slop',
+      hybrid_video: '多Skill融合',
+      classic_whyvideo: '经典原版',
+    };
+
     const HUMANIZE_STYLE_LABELS = {
+      preserve_original: '保留原声',
+      documentary: '纪录片考证',
+      deep_explainer: '硬核拆解',
+      storyteller: '故事讲述',
       humorous: '幽默风趣',
       suspense: '悬疑反转',
       colloquial: '亲切大白话',
     };
 
+    const HUMANIZE_INTENSITY_LABELS = {
+      light: '轻度去痕',
+      balanced: '标准去AI味',
+      deep: '深度重构',
+    };
+
+    const HUMANIZE_SKILL_META = {
+      humanizer_zh: {
+        short_label: 'Humanizer-zh',
+        source_repo: 'op7418/Humanizer-zh',
+        source_url: 'https://github.com/op7418/Humanizer-zh',
+        license: 'MIT',
+        local_path: '.agents/skills/humanizer-zh/SKILL.md',
+        description: '基于 blader/humanizer v3.0 汉化重构的 31 项中文 AI 痕迹检查点（A–F 组），强调克制保真、不乱编数据、不盲目套黑名单。',
+      },
+      shuorenhua: {
+        short_label: '说人话',
+        source_repo: 'MrGeDiao/shuorenhua',
+        source_url: 'https://github.com/MrGeDiao/shuorenhua',
+        license: 'MIT',
+        local_path: '.agents/skills/shuorenhua/SKILL.md',
+        description: '改掉稿子里的 AI 味并留下作者原本的口气，避免把有温度的中文润色成冷冰冰的标准公文或模板腔。',
+      },
+      qu_ai_wei: {
+        short_label: 'qu-ai-wei',
+        source_repo: 'LifelongLazyLearner/qu-ai-wei',
+        source_url: 'https://github.com/LifelongLazyLearner/qu-ai-wei',
+        license: 'MIT',
+        local_path: '.agents/skills/qu-ai-wei/SKILL.md',
+        description: '专注简体中文深度重写，包含信息账本核对、八大模式族与读者认知顺序重组，适合结构发僵或车轱辘话较多的文稿。',
+      },
+      remove_ai_flavor: {
+        short_label: '句式壳清理',
+        source_repo: 'meikis/remove-ai-flavor-writing-skill',
+        source_url: 'https://github.com/meikis/remove-ai-flavor-writing-skill',
+        license: 'MIT',
+        local_path: '.agents/skills/remove-ai-flavor/SKILL.md',
+        description: '轻量精准打击中文 AI 写作高频模板句式壳，如“不是A而是B”“先A再B”“本质上”及假互动结尾。',
+      },
+      blader_humanizer: {
+        short_label: 'Humanizer原版',
+        source_repo: 'blader/humanizer',
+        source_url: 'https://github.com/blader/humanizer',
+        license: 'MIT',
+        local_path: '.agents/skills/humanizer/SKILL.md',
+        description: 'GitHub 去 AI 味 Skill 鼻祖（基于 Wikipedia Signs of AI writing），按读者视角重写，直击铺垫、机械节奏与权威借壳。',
+      },
+      stop_slop: {
+        short_label: 'Stop-Slop',
+        source_repo: 'hardikpandya/stop-slop',
+        source_url: 'https://github.com/hardikpandya/stop-slop',
+        license: 'MIT',
+        local_path: '.agents/skills/stop-slop/SKILL.md',
+        description: '极简凌厉的去 AI 废话规则库（含 structures.md 与 phrases.md），专砍拐弯抹角的填充词和结构性装腔。',
+      },
+      hybrid_video: {
+        short_label: '多Skill融合',
+        source_repo: 'Humanizer-zh + qu-ai-wei + remove-ai-flavor',
+        source_url: 'https://github.com/op7418/Humanizer-zh',
+        license: 'MIT',
+        local_path: '.agents/skills/humanizer-zh/SKILL.md',
+        description: '融合 Humanizer-zh 31 条规则、qu-ai-wei 仲裁与结构重组、remove-ai-flavor 中文句式壳清单，专为长视频旁白优化。',
+      },
+      classic_whyvideo: {
+        short_label: '经典原版',
+        source_repo: 'WhyVideo 内置',
+        source_url: '',
+        license: '内置',
+        local_path: '',
+        description: '不附加外部 GitHub Skill 长规则，仅使用精简版 W7 口播改稿模板，响应最快、最节省 Token。',
+      },
+    };
+
+    const HUMANIZE_SKILL_IDS = Object.keys(HUMANIZE_SKILL_META);
+    const HUMANIZE_STYLE_BTN_MAP = {
+      preserve_original: 'btnStylePreserveOriginal',
+      documentary: 'btnStyleDocumentary',
+      deep_explainer: 'btnStyleDeepExplainer',
+      storyteller: 'btnStyleStoryteller',
+      humorous: 'btnStyleHumor',
+      suspense: 'btnStyleSuspense',
+      colloquial: 'btnStyleColloquial',
+    };
+    const HUMANIZE_INTENSITY_IDS = ['light', 'balanced', 'deep'];
+
+    function escHumanizeHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
     function updateHumanizeVersionUI(meta, isPreview = false) {
       const badge = document.getElementById('wHumanizeVersionBadge');
       const btn = document.getElementById('btnExecuteHumanize');
       const acceptBtn = document.getElementById('btnAcceptHumanize');
+      const skillName = meta?.skillId ? (HUMANIZE_SKILL_LABELS[meta.skillId] || meta.skillId) : '';
+      const intensityName = meta?.intensity ? (HUMANIZE_INTENSITY_LABELS[meta.intensity] || meta.intensity) : '';
       const styleName = meta?.style ? (HUMANIZE_STYLE_LABELS[meta.style] || meta.style) : '';
       const ver = meta?.version || '';
+      const tags = [skillName, intensityName, styleName].filter(Boolean).join(' · ');
 
       if (badge) {
         if (isPreview && meta) {
           badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-warn-soft text-warn border border-warn-line';
-          badge.textContent = `⏳ 待确认替换 · ${ver}${styleName ? ' · ' + styleName : ''}`;
+          badge.textContent = `⏳ 待确认替换 · ${ver}${tags ? ' · ' + tags : ''}`;
         } else if (meta && meta.version) {
           badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-ok-soft text-ok border border-ok-line';
-          badge.textContent = `✅ 已修复 · ${ver}${styleName ? ' · ' + styleName : ''}${meta.humanized_at ? ' · ' + meta.humanized_at : ''}`;
+          badge.textContent = `✅ 已修复 · ${ver}${tags ? ' · ' + tags : ''}${meta.humanized_at ? ' · ' + meta.humanized_at : ''}`;
         } else {
           badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-subtle text-ink-muted border border-line';
           badge.textContent = '📄 原稿未修复 (v1.0)';
@@ -267,7 +382,10 @@ let selectedHumanizeStyle = 'humorous';
       const metaToSave = {
         count: nextCount,
         version: nextVer,
+        skillId: pendingHumanizeMeta?.skillId || selectedHumanizeSkill,
+        intensity: pendingHumanizeMeta?.intensity || selectedHumanizeIntensity,
         style: pendingHumanizeMeta?.style || selectedHumanizeStyle,
+        twoPass: Boolean(pendingHumanizeMeta?.twoPass ?? selectedHumanizeTwoPass),
         humanized_at: pendingHumanizeMeta?.humanized_at || new Date().toLocaleTimeString('zh-CN', { hour12: false }),
       };
       try {
@@ -298,32 +416,115 @@ let selectedHumanizeStyle = 'humorous';
       }
     }
 
-    function selectHumanizeStyle(style) {
-      selectedHumanizeStyle = style;
-      const btnHumor = document.getElementById('btnStyleHumor');
-      const btnSuspense = document.getElementById('btnStyleSuspense');
-      const btnColloquial = document.getElementById('btnStyleColloquial');
-
-      const activeClass = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-action text-ink-inverse transition shadow cursor-pointer';
-      const inactiveClass = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-surface text-ink-muted hover:text-ink border border-line transition cursor-pointer';
-
-      if (btnHumor) btnHumor.className = style === 'humorous' ? activeClass : inactiveClass;
-      if (btnSuspense) btnSuspense.className = style === 'suspense' ? activeClass : inactiveClass;
-      if (btnColloquial) btnColloquial.className = style === 'colloquial' ? activeClass : inactiveClass;
-
-      // 切换人设风格时，若当前存在其他风格的待确认预览结果，清除待确认状态以便按新风格重新生成
-      if (pendingHumanizeMeta && pendingHumanizeMeta.style !== style) {
+    function clearPendingHumanizePreviewIfChanged() {
+      if (!pendingHumanizeMeta) {
+        updateHumanizeVersionUI(writerData?.finalScript?.humanize_meta || null, false);
+        return;
+      }
+      const changed = pendingHumanizeMeta.skillId !== selectedHumanizeSkill
+        || pendingHumanizeMeta.intensity !== selectedHumanizeIntensity
+        || pendingHumanizeMeta.style !== selectedHumanizeStyle
+        || Boolean(pendingHumanizeMeta.twoPass) !== Boolean(selectedHumanizeTwoPass);
+      if (changed) {
         pendingHumanizeMeta = null;
         latestHumanizedText = '';
         updateHumanizeVersionUI(writerData?.finalScript?.humanize_meta || null, false);
-      } else if (!pendingHumanizeMeta) {
-        updateHumanizeVersionUI(writerData?.finalScript?.humanize_meta || null, false);
       }
+    }
+
+    function renderHumanizeSkillInfo() {
+      const box = document.getElementById('humanizeSkillInfoBar');
+      if (!box) return;
+      const fromCatalog = Array.isArray(humanizeCatalogCache?.skills)
+        ? humanizeCatalogCache.skills.find((s) => s.id === selectedHumanizeSkill)
+        : null;
+      const fallback = HUMANIZE_SKILL_META[selectedHumanizeSkill] || HUMANIZE_SKILL_META.humanizer_zh;
+      const info = { ...fallback, ...(fromCatalog || {}) };
+      const repoHtml = info.source_url
+        ? `<a href="${escHumanizeHtml(info.source_url)}" target="_blank" rel="noopener noreferrer" class="font-mono font-bold text-accent hover:underline">${escHumanizeHtml(info.source_repo)}</a>`
+        : `<span class="font-mono font-bold text-ink">${escHumanizeHtml(info.source_repo || 'WhyVideo 内置')}</span>`;
+      const licenseHtml = info.license
+        ? `<span class="px-1.5 py-0.5 rounded bg-ok-soft text-ok border border-ok-line text-[10px] font-bold">${escHumanizeHtml(info.license)}</span>`
+        : '';
+      const pathHtml = info.local_path
+        ? `<span class="font-mono text-[10px] text-ink-muted">${escHumanizeHtml(info.local_path)}</span>`
+        : '';
+      const loadedHtml = fromCatalog
+        ? (fromCatalog.loaded
+          ? `<span class="px-1.5 py-0.5 rounded bg-info-soft text-info border border-info-line text-[10px] font-mono">已加载${fromCatalog.rule_chars ? ' · ' + fromCatalog.rule_chars + '字规则' : ''}</span>`
+          : `<span class="px-1.5 py-0.5 rounded bg-danger-soft text-danger border border-danger-line text-[10px] font-bold">文件未找到</span>`)
+        : '';
+      box.innerHTML = `<div class="flex flex-wrap items-center gap-2">${repoHtml}${licenseHtml}${loadedHtml}${pathHtml}</div><div class="leading-relaxed">${escHumanizeHtml(info.description || '')}</div>`;
+    }
+
+    async function loadHumanizeSkillsCatalog() {
+      try {
+        const res = await fetch('/api/writer/humanize-skills');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && data.ok && Array.isArray(data.skills)) {
+          humanizeCatalogCache = data;
+          renderHumanizeSkillInfo();
+        }
+      } catch (e) {
+        // 静默降级使用本地元数据展示
+      }
+    }
+
+    function selectHumanizeSkill(skillId) {
+      if (!HUMANIZE_SKILL_META[skillId]) return;
+      selectedHumanizeSkill = skillId;
+      const activeClass = 'px-2.5 py-2 rounded-lg text-left transition cursor-pointer bg-action text-ink-inverse shadow border border-transparent';
+      const inactiveClass = 'px-2.5 py-2 rounded-lg text-left transition cursor-pointer bg-subtle text-ink-secondary hover:text-ink border border-line';
+      for (const id of HUMANIZE_SKILL_IDS) {
+        const el = document.getElementById('btnHumanizeSkill_' + id);
+        if (!el) continue;
+        el.className = id === skillId ? activeClass : inactiveClass;
+        const sub = el.querySelector('div:nth-child(2)');
+        if (sub) {
+          sub.className = id === skillId
+            ? 'text-[10px] opacity-85 mt-0.5'
+            : 'text-[10px] text-ink-muted mt-0.5';
+        }
+      }
+      renderHumanizeSkillInfo();
+      clearPendingHumanizePreviewIfChanged();
+    }
+
+    function selectHumanizeIntensity(intensityId) {
+      if (!HUMANIZE_INTENSITY_IDS.includes(intensityId)) return;
+      selectedHumanizeIntensity = intensityId;
+      const activeClass = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-action text-ink-inverse transition shadow cursor-pointer';
+      const inactiveClass = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-subtle text-ink-muted hover:text-ink border border-line transition cursor-pointer';
+      for (const id of HUMANIZE_INTENSITY_IDS) {
+        const el = document.getElementById('btnHumanizeIntensity_' + id);
+        if (el) el.className = id === intensityId ? activeClass : inactiveClass;
+      }
+      clearPendingHumanizePreviewIfChanged();
+    }
+
+    function toggleHumanizeTwoPass() {
+      const chk = document.getElementById('chkHumanizeTwoPass');
+      selectedHumanizeTwoPass = Boolean(chk?.checked);
+      clearPendingHumanizePreviewIfChanged();
+    }
+
+    function selectHumanizeStyle(style) {
+      selectedHumanizeStyle = style;
+      const activeClass = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-action text-ink-inverse transition shadow cursor-pointer';
+      const inactiveClass = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-subtle text-ink-muted hover:text-ink border border-line transition cursor-pointer';
+      for (const [key, btnId] of Object.entries(HUMANIZE_STYLE_BTN_MAP)) {
+        const btn = document.getElementById(btnId);
+        if (btn) btn.className = key === style ? activeClass : inactiveClass;
+      }
+      clearPendingHumanizePreviewIfChanged();
     }
 
     function openHumanizeWorkbenchModal() {
       const modal = document.getElementById('humanizeWorkbenchModal');
       if (modal) modal.classList.remove('hidden');
+      renderHumanizeSkillInfo();
+      loadHumanizeSkillsCatalog();
     }
 
     function closeHumanizeWorkbenchModal() {
@@ -357,9 +558,13 @@ let selectedHumanizeStyle = 'humorous';
       const auditContent = document.getElementById('wHumanizeAuditContent');
       const auditSummary = document.getElementById('wHumanizeAuditSummary');
       const revertBtn = document.getElementById('btnRevertScript');
+      const customInstruction = (document.getElementById('wHumanizeCustomInstruction')?.value || '').trim();
+      const twoPass = Boolean(document.getElementById('chkHumanizeTwoPass')?.checked ?? selectedHumanizeTwoPass);
+      selectedHumanizeTwoPass = twoPass;
 
+      const skillShort = HUMANIZE_SKILL_LABELS[selectedHumanizeSkill] || selectedHumanizeSkill;
       btn.disabled = true;
-      btn.innerHTML = '<span>⏳ 正在全篇去AI味、去冗余与幽默重构 (约15~30秒)...</span>';
+      btn.innerHTML = `<span>⏳ 正在用 ${escHumanizeHtml(skillShort)}${twoPass ? ' (双轮自检)' : ''} 去AI味编辑中...</span>`;
       rawScriptBackupBeforeHumanize = content;
       let humanizedSucceeded = false;
 
@@ -369,7 +574,11 @@ let selectedHumanizeStyle = 'humorous';
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             content,
+            skillId: selectedHumanizeSkill,
             style: selectedHumanizeStyle,
+            intensity: selectedHumanizeIntensity,
+            twoPass,
+            customInstruction,
             model,
             apiKey: visualConfig.apiKey,
             baseUrl: visualConfig.baseUrl,
@@ -378,6 +587,7 @@ let selectedHumanizeStyle = 'humorous';
         const data = await res.json();
         if (data.ok && data.result) {
           const resObj = data.result;
+          const resMeta = resObj.meta || {};
           // 仅暂存修复结果用于对比预览，不直接覆盖「完整长视频定稿文案」，待用户点击确认后再置换
           latestHumanizedText = resObj.humanized_text;
           setWriterPersistenceStatus('dirty', '● AI 修复已完成，请点击「✅ 确认替换定稿文案」生效');
@@ -387,7 +597,10 @@ let selectedHumanizeStyle = 'humorous';
           pendingHumanizeMeta = {
             count: nextCount,
             version: nextVer,
-            style: selectedHumanizeStyle,
+            skillId: resMeta.skill_id || selectedHumanizeSkill,
+            intensity: resMeta.intensity || selectedHumanizeIntensity,
+            style: resMeta.style || selectedHumanizeStyle,
+            twoPass: Boolean(resMeta.two_pass ?? twoPass),
             humanized_at: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
           };
           humanizedSucceeded = true;
@@ -402,25 +615,34 @@ let selectedHumanizeStyle = 'humorous';
           if (auditBox && auditContent) {
             const stats = resObj.stats || {};
             const wordCount = resObj.humanized_text.length;
+            const removedArr = Array.isArray(stats.removed_ai_phrases) ? stats.removed_ai_phrases : [];
+            const patternsArr = Array.isArray(stats.edited_patterns) ? stats.edited_patterns : [];
+            const cleanedItems = removedArr.length ? removedArr : patternsArr;
+            const cleanedText = cleanedItems.length ? cleanedItems.slice(0, 3).join('、') : '未上报特定黑词（以对比为准）';
+            const passesLabel = (stats.passes || (twoPass ? 2 : 1)) + ' 轮';
+            const skillDisplay = HUMANIZE_SKILL_LABELS[stats.skill_id || selectedHumanizeSkill] || stats.skill_name || skillShort;
+            const styleDisplay = stats.style_label || HUMANIZE_STYLE_LABELS[selectedHumanizeStyle] || selectedHumanizeStyle;
+            const intensityDisplay = stats.intensity_label || HUMANIZE_INTENSITY_LABELS[selectedHumanizeIntensity] || selectedHumanizeIntensity;
+
             auditContent.innerHTML = `
               <div class="bg-subtle p-2 rounded border border-line">
-                <div class="text-[10px] text-ink-muted">字数变化 / 脱脂率</div>
-                <div class="text-xs font-bold text-ink">${stats.original_chars || content.length} ➔ ${stats.humanized_chars || wordCount} 字 <span class="text-ok">(${stats.compression_rate || '脱脂精简'})</span></div>
+                <div class="text-[10px] text-ink-muted">字数变化</div>
+                <div class="text-xs font-bold text-ink">${stats.original_chars || content.length} ➔ ${stats.humanized_chars || wordCount} 字 <span class="text-ok">(${escHumanizeHtml(stats.compression_rate || '0%')})</span></div>
               </div>
               <div class="bg-subtle p-2 rounded border border-line">
-                <div class="text-[10px] text-ink-muted">已斩断 AI 八股词</div>
-                <div class="text-xs font-bold text-danger truncate" title="${(stats.removed_ai_phrases || []).join(', ')}">${(stats.removed_ai_phrases || ['总而言之', '不可否认']).slice(0, 2).join('、')}等</div>
+                <div class="text-[10px] text-ink-muted">Skill 引擎与轮次</div>
+                <div class="text-xs font-bold text-info truncate" title="${escHumanizeHtml(stats.skill_source_repo || '')}">${escHumanizeHtml(skillDisplay)} · ${escHumanizeHtml(passesLabel)}</div>
               </div>
               <div class="bg-subtle p-2 rounded border border-line">
-                <div class="text-[10px] text-ink-muted">碎化长复合句</div>
-                <div class="text-xs font-bold text-info">${stats.split_long_sentences_count || 30}+ 处呼吸短句</div>
+                <div class="text-[10px] text-ink-muted">已清理 AI 痕迹词 / 模式</div>
+                <div class="text-xs font-bold text-danger truncate" title="${escHumanizeHtml(cleanedItems.join(', '))}">${escHumanizeHtml(cleanedText)}</div>
               </div>
               <div class="bg-subtle p-2 rounded border border-line">
-                <div class="text-[10px] text-ink-muted">注入生活幽默比喻</div>
-                <div class="text-xs font-bold text-warn">${stats.humorous_analogies_count || 8} 处生动笑点</div>
+                <div class="text-[10px] text-ink-muted">风格与强度</div>
+                <div class="text-xs font-bold text-warn truncate">${escHumanizeHtml(intensityDisplay)} · ${escHumanizeHtml(styleDisplay)}</div>
               </div>
             `;
-            auditSummary.textContent = resObj.audit_report || '全篇文案已由 AI 完成真人声学与幽默化重构，节奏紧凑、听感流畅自然！';
+            auditSummary.textContent = resObj.audit_report || `已完成编辑（${skillDisplay} · ${intensityDisplay} · ${styleDisplay} · ${passesLabel}）。`;
             closeHumanizeWorkbenchModal();
             setStep5StageMode('humanize_diff');
             setHumanizeDiffMode(humanizeDiffMode);
@@ -431,8 +653,8 @@ let selectedHumanizeStyle = 'humorous';
           showToast('🎉 AI 修复已完成！请对比审阅后点击「✅ 确认替换定稿文案」。');
           showCompletionModal({
             icon: '🪄',
-            title: '全篇 AI 真人化修复已完成',
-            message: '已完成全篇去 AI 味与口语化重构。',
+            title: '全篇去 AI 味编辑已完成',
+            message: `已使用 ${skillShort} 完成全篇编辑（${twoPass ? '双轮自检' : '单轮'}）。`,
             detail: '请在对比视图审阅修改差异，确认后点击「✅ 确认替换定稿文案」。',
           });
         } else {
