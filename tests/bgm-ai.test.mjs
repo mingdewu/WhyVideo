@@ -5,8 +5,45 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {generateAiBgmPlan} from '../packages/qc-tools/bgm-ai.mjs';
-import {buildBgmPlaylist} from '../packages/qc-tools/bgm-manager.mjs';
+import {buildBgmPlaylist, loadBgmConfig} from '../packages/qc-tools/bgm-manager.mjs';
+import {resolveMediaTool} from '../packages/qc-tools/media-tool-path.mjs';
 import {saveProjectProducerPromptPreset, renderProducerPrompt} from '../packages/qc-tools/producer-prompts.mjs';
+
+test('AI BGM reads and analyzes a shared track when desktop PATH omits ffmpeg tools', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bgm-desktop-path-'));
+  const original = { path: process.env.PATH, home: process.env.HOME, fetch: globalThis.fetch };
+  const ffmpeg = resolveMediaTool('ffmpeg');
+  const ffprobe = resolveMediaTool('ffprobe');
+  try {
+    const shared = path.join(root, 'shared');
+    const pub = path.join(root, 'project', 'public');
+    const bin = path.join(root, 'home', '.local', 'bin');
+    fs.mkdirSync(shared, { recursive: true });
+    fs.mkdirSync(pub, { recursive: true });
+    fs.mkdirSync(bin, { recursive: true });
+    execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=5', '-y', path.join(shared, 'one.mp3')]);
+    fs.symlinkSync(ffmpeg, path.join(bin, 'ffmpeg'));
+    fs.symlinkSync(ffprobe, path.join(bin, 'ffprobe'));
+    process.env.HOME = path.join(root, 'home');
+    process.env.PATH = '/usr/bin:/bin';
+    const config = loadBgmConfig(path.join(root, 'project'), pub, { sharedBgmDir: shared });
+    assert.equal(config.tracks.length, 1);
+    assert.ok(config.tracks[0].duration_ms > 4000);
+    globalThis.fetch = async (_url, options) => {
+      const request = JSON.parse(options.body);
+      const audio = Array.isArray(request.messages[1].content);
+      const result = audio ? { mood: '平静', energy: 'low' } : { track_order: [config.tracks[0].track_id], segments: [{ start_ms: 0, end_ms: 5000, target_db: -18 }] };
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(result) } }] }), { status: 200 });
+    };
+    const plan = await generateAiBgmPlan({ projectDir: path.join(root, 'project'), publicDir: pub, sharedBgmDir: shared, config, manifest: { total_duration_ms: 5000, scenes: [{ start_ms: 0, end_ms: 5000 }] }, model: 'test', baseUrl: 'https://example.test', apiKey: 'test' });
+    assert.equal(plan.analyzed_count, 1);
+  } finally {
+    process.env.PATH = original.path;
+    if (original.home === undefined) delete process.env.HOME; else process.env.HOME = original.home;
+    globalThis.fetch = original.fetch;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('AI listens to music, uses saved instructions, and its order covers the timeline', async () => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'bgm-test-'));

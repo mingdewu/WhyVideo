@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { resolveMediaTool } from './media-tool-path.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
@@ -164,7 +165,7 @@ export function alignSequences(a, b, { band = 0 } = {}) {
 /* ------------------------------------------------------------------ */
 
 export function probeDurationMs(audioPath) {
-  const r = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', audioPath], { encoding: 'utf8' });
+  const r = spawnSync(resolveMediaTool('ffprobe'), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', audioPath], { encoding: 'utf8' });
   const sec = parseFloat((r.stdout || '').trim());
   return Number.isFinite(sec) ? Math.round(sec * 1000) : 0;
 }

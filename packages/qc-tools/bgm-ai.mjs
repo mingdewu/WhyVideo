@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { extractJsonFromText } from './ui-server/lib/llm-gateway.mjs';
 import { renderProducerPrompt } from './producer-prompts.mjs';
 import { findTrackAnalysisInCache, normalizeBgmSegments, resolveBgmTrackDiskPath, trackAnalysisKey } from './bgm-manager.mjs';
+import { resolveMediaTool } from './media-tool-path.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -56,10 +57,10 @@ async function callModel({baseUrl, apiKey, model, system, text, audio, jsonMode 
 async function encodeTrackForAudioAi(file, durationMs) {
   const bitrate = Number(durationMs) > 900000 ? '16k' : '24k';
   const args = ['-v', 'error', '-i', file, '-ac', '1', '-ar', '16000', '-codec:a', 'libmp3lame', '-b:a', bitrate, '-f', 'mp3', 'pipe:1'];
-  const {stdout} = await execFileAsync('ffmpeg', args, {encoding: 'buffer', maxBuffer: 12 * 1024 * 1024, timeout: 60000});
+  const {stdout} = await execFileAsync(resolveMediaTool('ffmpeg'), args, {encoding: 'buffer', maxBuffer: 12 * 1024 * 1024, timeout: 60000});
   if (stdout.length <= 8 * 1024 * 1024 || bitrate === '16k') return stdout;
   const compactArgs = ['-v', 'error', '-i', file, '-ac', '1', '-ar', '16000', '-codec:a', 'libmp3lame', '-b:a', '16k', '-f', 'mp3', 'pipe:1'];
-  const {stdout: compactOut} = await execFileAsync('ffmpeg', compactArgs, {encoding: 'buffer', maxBuffer: 12 * 1024 * 1024, timeout: 60000});
+  const {stdout: compactOut} = await execFileAsync(resolveMediaTool('ffmpeg'), compactArgs, {encoding: 'buffer', maxBuffer: 12 * 1024 * 1024, timeout: 60000});
   return compactOut;
 }
 
