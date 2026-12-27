@@ -1,143 +1,151 @@
   <!-- 视图 1：视觉分镜制作台 (Producer Workspace) -->
-    <div id="viewProducerContainer" class="space-y-3">
+  <div id="viewProducerContainer" class="space-y-2">
+    <div id="producerSceneList" class="scene-list space-y-2" role="region" aria-label="视觉分镜工作区" tabindex="0">
 
-    <!-- 渲染进度 / 成片反馈条（平时隐藏，仅在渲染中、报错或已有成片时按需出现） -->
-    <div id="renderStatusBanner" class="hidden card px-3.5 py-2.5 rounded-xl border border-ok-line space-y-2.5">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-2.5 min-w-0">
-          <span id="renderJobStatus" class="text-xs font-semibold text-ok"></span>
-          <a id="renderJobOutput" class="hidden text-xs font-bold text-ok hover:text-ok underline" target="_blank" rel="noopener">↗ 新窗口打开成片</a>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <span id="renderTimeStats" class="hidden text-[11px] font-semibold text-ink-secondary bg-subtle px-2.5 py-0.5 rounded-lg border border-line"></span>
-          <button type="button" id="toggleVideoPreviewBtn" onclick="toggleVideoPreviewDrawer()" class="hidden px-2.5 py-1 rounded-lg bg-ok-soft hover:bg-ok-soft text-ok border border-ok-line text-[11px] font-bold transition cursor-pointer">
-            ▶ 预览成片
-          </button>
-        </div>
-      </div>
-      <!-- 实时分段进度面板 -->
-      <div id="renderProgressPanel" class="hidden space-y-2 pt-1 border-t border-line">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <span id="renderPhaseDetail" class="font-semibold text-ink-secondary">正在准备渲染…</span>
-          <span id="renderProgressPercent" class="font-black text-ok">0%</span>
-        </div>
-        <div class="w-full h-2 rounded-full bg-subtle border border-line overflow-hidden">
-          <div id="renderProgressBarFill" class="h-full bg-ok-solid transition-all duration-300" style="width: 0%"></div>
-        </div>
-        <div id="renderChunksTimeline" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5 pt-0.5"></div>
-      </div>
-      <div id="videoContainer" class="hidden pt-1"></div>
-      <pre id="renderJobError" class="hidden w-full whitespace-pre-wrap text-xs text-danger bg-danger-soft border border-danger-line rounded-lg p-2"></pre>
-    </div>
-
-    <!-- 紧凑单行信息栏：当前指定模型 + 可折叠全局画面规则 + 节拍统计 -->
-    <div class="card px-3.5 py-2 rounded-xl border border-line space-y-2">
-      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <!-- 左侧：批量关键词主操作与全局画面规则 -->
-        <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-          <button type="button" id="toggleGlobalPromptBtn" onclick="toggleGlobalPromptDrawer()" class="px-2 py-0.5 rounded text-[11px] font-semibold text-ink-secondary hover:text-ink bg-subtle hover:bg-muted border border-line transition cursor-pointer" title="展开或收起 AI 全局画面生成规则">
-            ✏️ 全局画面规则 <span id="globalPromptChevron">▸</span>
-          </button>
-        </div>
-
-        <!-- 右侧：紧凑内联节拍统计 -->
-        <div class="flex flex-wrap items-center gap-2 text-[11px] min-w-0 max-w-full lg:shrink-0">
-          <span class="px-2.5 py-0.5 rounded-lg bg-subtle border border-line text-ink-secondary">
-            总数 <strong class="text-ink font-black" id="statTotal">-</strong>
-            <span class="text-ink-muted ml-1" id="statAvgDur">平均 -s/镜</span>
-          </span>
-          <span class="px-2.5 py-0.5 rounded-lg bg-ok-soft border border-ok-line text-ok" title="最适眼球留存">
-            🟢 ≤8.5s <strong class="font-black" id="statGold">-</strong>
-          </span>
-          <span class="px-2.5 py-0.5 rounded-lg bg-danger-soft border border-danger-line text-danger" title="建议点击 ✂️ 加切点">
-            🔴 >10s <strong class="font-black" id="statOver">-</strong>
-          </span>
-        </div>
-      </div>
-
-      <!-- 真实配音时间轴与关键词智能切点控制条 -->
-      <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-line text-[11px]">
-        <div class="flex flex-wrap items-center gap-2 min-w-0">
-          <span id="timingStatusBadge" class="px-2.5 py-0.5 rounded-lg bg-surface border border-line text-ink-secondary font-semibold">
-            📐 时间轴：等待载入...
-          </span>
-          <span id="timingRhythmBadge" class="hidden px-2 py-0.5 rounded-lg bg-warn-soft border border-warn-line text-warn"></span>
-          <div id="mainNarrationAudioWrap" class="hidden flex flex-wrap items-center gap-1.5 w-full sm:w-auto max-w-full px-2 py-0.5 rounded-lg bg-ok-soft border border-ok-line">
-            <span class="text-[10px] font-bold text-ok shrink-0">🎧 全片旁白试听:</span>
-            <audio id="mainNarrationAudioPlayer" controls preload="metadata" class="h-8 sm:h-6 w-full sm:w-64 max-w-full"></audio>
+      <!-- 渲染进度 / 成片反馈条（平时隐藏，仅在渲染中、报错或已有成片时按需出现） -->
+      <div id="renderStatusBanner" class="hidden card px-3.5 py-2.5 rounded-xl border border-ok-line space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span id="renderJobStatus" class="text-xs font-semibold text-ok"></span>
+            <a id="renderJobOutput" class="hidden text-xs font-bold text-ok hover:text-ok underline" target="_blank" rel="noopener">↗ 新窗口打开成片</a>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span id="renderTimeStats" class="hidden text-[11px] font-semibold text-ink-secondary bg-subtle px-2.5 py-0.5 rounded-lg border border-line"></span>
+            <button type="button" id="toggleVideoPreviewBtn" onclick="toggleVideoPreviewDrawer()" class="hidden px-2.5 py-1 rounded-lg bg-ok-soft hover:bg-ok-soft text-ok border border-ok-line text-[11px] font-bold transition cursor-pointer">
+              ▶ 预览成片
+            </button>
           </div>
         </div>
-        <div class="producer-timing-actions w-full lg:w-auto flex flex-wrap items-center gap-2 min-w-0 lg:shrink-0">
-          <div id="batchExtractKeywordsWrap" class="relative inline-block">
-            <button type="button" id="btnBatchExtractKeywords" onclick="onBatchExtractKeywordsBtnClick(event)" class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-ink-inverse bg-info-solid hover:bg-info-solid border border-info-line transition cursor-pointer shadow-sm" title="选择中文 / 英文 / 日语，为全部镜头一键提炼对应语言的最佳搜索词；运行中可点击停止">
-              ✨ 一键 AI 提炼全部搜索词 ▾
+        <!-- 实时分段进度面板 -->
+        <div id="renderProgressPanel" class="hidden space-y-2 pt-1 border-t border-line">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span id="renderPhaseDetail" class="font-semibold text-ink-secondary">正在准备渲染…</span>
+            <span id="renderProgressPercent" class="font-black text-ok">0%</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-subtle border border-line overflow-hidden">
+            <div id="renderProgressBarFill" class="h-full bg-ok-solid transition-all duration-300" style="width: 0%"></div>
+          </div>
+          <div id="renderChunksTimeline" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5 pt-0.5"></div>
+        </div>
+        <div id="videoContainer" class="hidden pt-1"></div>
+        <pre id="renderJobError" class="hidden w-full whitespace-pre-wrap text-xs text-danger bg-danger-soft border border-danger-line rounded-lg p-2"></pre>
+      </div>
+
+      <!-- 紧凑单行信息栏：当前指定模型 + 可折叠全局画面规则 + 节拍统计 -->
+      <div class="card px-3.5 py-2 rounded-xl border border-line space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <!-- 左侧：批量关键词主操作与全局画面规则 -->
+          <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+            <button type="button" id="toggleGlobalPromptBtn" onclick="toggleGlobalPromptDrawer()" class="px-2 py-0.5 rounded text-[11px] font-semibold text-ink-secondary hover:text-ink bg-subtle hover:bg-muted border border-line transition cursor-pointer" title="展开或收起 AI 全局画面生成规则">
+              ✏️ 全局画面规则 <span id="globalPromptChevron">▸</span>
             </button>
-            <div id="batchKeywordLangMenu" class="hidden absolute right-0 mt-1 w-48 rounded-xl bg-surface border border-line-strong shadow-xl py-1 z-40">
-              <div class="px-3 py-1 text-[10px] font-bold text-ink-muted border-b border-line">选择全片搜索词语言</div>
-              <button type="button" onclick="startBatchExtractSearchKeywords('zh')" class="w-full px-3 py-1.5 text-left text-[11px] font-bold text-ink hover:bg-info-soft hover:text-info transition cursor-pointer flex items-center justify-between">
-                <span>🇨🇳 中文搜索词</span><span class="text-[9px] text-ink-muted font-normal">B站 / 抖音</span>
-              </button>
-              <button type="button" onclick="startBatchExtractSearchKeywords('en')" class="w-full px-3 py-1.5 text-left text-[11px] font-bold text-ink hover:bg-info-soft hover:text-info transition cursor-pointer flex items-center justify-between">
-                <span>🇺🇸 英文搜索词</span><span class="text-[9px] text-ink-muted font-normal">Pexels 国际库</span>
-              </button>
-              <button type="button" onclick="startBatchExtractSearchKeywords('ja')" class="w-full px-3 py-1.5 text-left text-[11px] font-bold text-ink hover:bg-info-soft hover:text-info transition cursor-pointer flex items-center justify-between">
-                <span>🇯🇵 日语搜索词</span><span class="text-[9px] text-ink-muted font-normal">日本本土素材</span>
-              </button>
+          </div>
+
+          <!-- 右侧：紧凑内联节拍统计 -->
+          <div class="flex flex-wrap items-center gap-2 text-[11px] min-w-0 max-w-full lg:shrink-0">
+            <span class="px-2.5 py-0.5 rounded-lg bg-subtle border border-line text-ink-secondary">
+              总数 <strong class="text-ink font-black" id="statTotal">-</strong>
+              <span class="text-ink-muted ml-1" id="statAvgDur">平均 -s/镜</span>
+            </span>
+            <span class="px-2.5 py-0.5 rounded-lg bg-ok-soft border border-ok-line text-ok" title="最适眼球留存">
+              🟢 ≤8.5s <strong class="font-black" id="statGold">-</strong>
+            </span>
+            <span class="px-2.5 py-0.5 rounded-lg bg-danger-soft border border-danger-line text-danger" title="建议点击 ✂️ 加切点">
+              🔴 >10s <strong class="font-black" id="statOver">-</strong>
+            </span>
+          </div>
+        </div>
+
+        <!-- 真实配音时间轴与关键词智能切点控制条 -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-line text-[11px]">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <span id="timingStatusBadge" class="px-2.5 py-0.5 rounded-lg bg-surface border border-line text-ink-secondary font-semibold">
+              📐 时间轴：等待载入...
+            </span>
+            <span id="timingRhythmBadge" class="hidden px-2 py-0.5 rounded-lg bg-warn-soft border border-warn-line text-warn"></span>
+            <div id="mainNarrationAudioWrap" class="hidden flex flex-wrap items-center gap-1.5 w-full sm:w-auto max-w-full px-2 py-0.5 rounded-lg bg-ok-soft border border-ok-line">
+              <span class="text-[10px] font-bold text-ok shrink-0">🎧 全片旁白试听:</span>
+              <audio id="mainNarrationAudioPlayer" controls preload="metadata" class="h-8 sm:h-6 w-full sm:w-64 max-w-full"></audio>
             </div>
           </div>
-          <button type="button" id="btnSynthFull" onclick="synthesizeFullNarration()" class="px-2.5 py-1 rounded-lg text-ink-inverse border border-ok-line font-extrabold transition cursor-pointer shadow-sm bg-ok-solid hover:bg-ok-hover" title="使用已保存的配音引擎设置，自动合并全部分镜文案生成整部视频配音并对齐时间轴">
-            🎙️ 生成音频
-          </button>
-          <button type="button" id="btnOpenForeignDubModal" onclick="openProducerForeignDubModal()" class="px-2.5 py-1 rounded-lg bg-surface hover:bg-subtle border border-line-strong text-ink font-bold transition cursor-pointer shadow-sm" title="提前生成英语或日语配音音轨（用于 YouTube 多语言音轨，不影响中文主时间轴）">
-            🌐 外语配音
-          </button>
-          <button type="button" id="btnCancelVoiceboxMain" onclick="cancelVoiceboxJob()" class="hidden px-2.5 py-1 rounded-lg bg-danger-soft hover:bg-danger-hover border border-danger-line text-danger hover:text-ink-inverse font-bold transition cursor-pointer shadow-sm" title="取消当前正在运行的配音任务">
-            🛑 取消配音
-          </button>
-          <button type="button" id="btnAutoPlanCuts" onclick="autoPlanProjectCuts()" class="px-2.5 py-1 rounded-lg text-ink-inverse border border-accent-line font-bold transition cursor-pointer shadow-sm bg-action hover:bg-action-hover" title="保留既有素材，自动把换画面点对齐到关键词说出时刻或停顿处，并切分过长镜头">
-            ⚡ 按关键词/停顿智能排切点
-          </button>
-          <button type="button" id="btnOpenArtTextPanel" onclick="openArtTextPanel()" class="px-2.5 py-1 rounded-lg bg-surface hover:bg-subtle border border-line-strong text-ink font-bold transition cursor-pointer shadow-sm" title="AI 通读全文并分段挑选重点镜头，批量生成动态艺术字提案供勾选和微调">
-            ✨ AI 重点艺术字
-          </button>
+          <div class="producer-timing-actions w-full lg:w-auto flex flex-wrap items-center gap-2 min-w-0 lg:shrink-0">
+            <div id="batchExtractKeywordsWrap" class="relative inline-block">
+              <button type="button" id="btnBatchExtractKeywords" onclick="onBatchExtractKeywordsBtnClick(event)" class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-ink-inverse bg-info-solid hover:bg-info-solid border border-info-line transition cursor-pointer shadow-sm" title="选择中文 / 英文 / 日语，为全部镜头一键提炼对应语言的最佳搜索词；运行中可点击停止">
+                ✨ 一键 AI 提炼全部搜索词 ▾
+              </button>
+              <div id="batchKeywordLangMenu" class="hidden absolute left-0 mt-1 w-48 rounded-xl bg-surface border border-line-strong shadow-xl py-1 z-40">
+                <div class="px-3 py-1 text-[10px] font-bold text-ink-muted border-b border-line">选择全片搜索词语言</div>
+                <button type="button" onclick="startBatchExtractSearchKeywords('zh')" class="w-full px-3 py-1.5 text-left text-[11px] font-bold text-ink hover:bg-info-soft hover:text-info transition cursor-pointer flex items-center justify-between">
+                  <span>🇨🇳 中文搜索词</span><span class="text-[9px] text-ink-muted font-normal">B站 / 抖音</span>
+                </button>
+                <button type="button" onclick="startBatchExtractSearchKeywords('en')" class="w-full px-3 py-1.5 text-left text-[11px] font-bold text-ink hover:bg-info-soft hover:text-info transition cursor-pointer flex items-center justify-between">
+                  <span>🇺🇸 英文搜索词</span><span class="text-[9px] text-ink-muted font-normal">Pexels 国际库</span>
+                </button>
+                <button type="button" onclick="startBatchExtractSearchKeywords('ja')" class="w-full px-3 py-1.5 text-left text-[11px] font-bold text-ink hover:bg-info-soft hover:text-info transition cursor-pointer flex items-center justify-between">
+                  <span>🇯🇵 日语搜索词</span><span class="text-[9px] text-ink-muted font-normal">日本本土素材</span>
+                </button>
+              </div>
+            </div>
+            <button type="button" id="btnSynthFull" onclick="synthesizeFullNarration()" class="px-2.5 py-1 rounded-lg text-ink-inverse border border-ok-line font-extrabold transition cursor-pointer shadow-sm bg-ok-solid hover:bg-ok-hover" title="使用已保存的配音引擎设置，自动合并全部分镜文案生成整部视频配音并对齐时间轴">
+              🎙️ 生成音频
+            </button>
+            <button type="button" id="btnOpenForeignDubModal" onclick="openProducerForeignDubModal()" class="px-2.5 py-1 rounded-lg bg-surface hover:bg-subtle border border-line-strong text-ink font-bold transition cursor-pointer shadow-sm" title="提前生成英语或日语配音音轨（用于 YouTube 多语言音轨，不影响中文主时间轴）">
+              🌐 外语配音
+            </button>
+            <button type="button" id="btnCancelVoiceboxMain" onclick="cancelVoiceboxJob()" class="hidden px-2.5 py-1 rounded-lg bg-danger-soft hover:bg-danger-hover border border-danger-line text-danger hover:text-ink-inverse font-bold transition cursor-pointer shadow-sm" title="取消当前正在运行的配音任务">
+              🛑 取消配音
+            </button>
+            <button type="button" id="btnAutoPlanCuts" onclick="autoPlanProjectCuts()" class="px-2.5 py-1 rounded-lg text-ink-inverse border border-accent-line font-bold transition cursor-pointer shadow-sm bg-action hover:bg-action-hover" title="保留既有素材，自动把换画面点对齐到关键词说出时刻或停顿处，并切分过长镜头">
+              ⚡ 按关键词/停顿智能排切点
+            </button>
+            <button type="button" id="btnOpenArtTextPanel" onclick="openArtTextPanel()" class="px-2.5 py-1 rounded-lg bg-surface hover:bg-subtle border border-line-strong text-ink font-bold transition cursor-pointer shadow-sm" title="AI 通读全文并分段挑选重点镜头，批量生成动态艺术字提案供勾选和微调">
+              ✨ AI 重点艺术字
+            </button>
+          </div>
+        </div>
+
+        <!-- 全片配音生成实时进度条（Voicebox / ElevenLabs） -->
+        <div id="voiceSynthProgressWrap" class="hidden pt-1.5 border-t border-line space-y-1">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ok">
+            <span id="voiceSynthProgressText" class="truncate font-semibold">⏳ 准备生成配音...</span>
+            <span id="voiceSynthProgressMeta" class="shrink-0 font-mono font-bold text-ok">0%</span>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-surface border border-line overflow-hidden">
+            <div id="voiceSynthProgressBar" class="h-full rounded-full transition-all duration-300 bg-ok-solid" style="width: 0%;"></div>
+          </div>
+        </div>
+
+        <!-- 关键词/停顿智能排切点进度条 -->
+        <div id="autoPlanCutsProgressWrap" class="hidden pt-1.5 border-t border-line space-y-1">
+          <div class="flex items-center justify-between text-[11px] text-accent">
+            <span id="autoPlanCutsProgressText" class="truncate font-semibold">⏳ 准备按关键词/停顿排切点...</span>
+            <span id="autoPlanCutsProgressPct" class="shrink-0 font-mono font-bold text-accent">0%</span>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-surface border border-line overflow-hidden">
+            <div id="autoPlanCutsProgressBar" class="h-full rounded-full transition-all duration-300 bg-action" style="width: 0%;"></div>
+          </div>
+        </div>
+
+        <!-- 默认收起的全局画面规则输入框 -->
+        <div id="globalPromptDrawer" class="hidden pt-1 border-t border-line">
+          <textarea id="globalPromptInput" rows="2" class="w-full px-3 py-1.5 text-xs rounded-lg bg-input border border-line text-ink focus:outline-none focus:border-ink" placeholder="在此输入你的 AI 画面生成规则..."></textarea>
         </div>
       </div>
 
-      <!-- 全片配音生成实时进度条（Voicebox / ElevenLabs） -->
-      <div id="voiceSynthProgressWrap" class="hidden pt-1.5 border-t border-line space-y-1">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ok">
-          <span id="voiceSynthProgressText" class="truncate font-semibold">⏳ 准备生成配音...</span>
-          <span id="voiceSynthProgressMeta" class="shrink-0 font-mono font-bold text-ok">0%</span>
-        </div>
-        <div class="w-full h-1.5 rounded-full bg-surface border border-line overflow-hidden">
-          <div id="voiceSynthProgressBar" class="h-full rounded-full transition-all duration-300 bg-ok-solid" style="width: 0%;"></div>
-        </div>
+      <!-- 视觉镜头主表格 -->
+      <div class="sticky top-0 z-20 lg:hidden flex justify-end bg-subtle border border-line rounded-xl px-2">
+        <button type="button" onclick="scrollToProducerOverview()" class="px-2 text-xs font-bold text-ink-secondary hover:text-ink">↑ 回到总览</button>
       </div>
-
-      <!-- 关键词/停顿智能排切点进度条 -->
-      <div id="autoPlanCutsProgressWrap" class="hidden pt-1.5 border-t border-line space-y-1">
-        <div class="flex items-center justify-between text-[11px] text-accent">
-          <span id="autoPlanCutsProgressText" class="truncate font-semibold">⏳ 准备按关键词/停顿排切点...</span>
-          <span id="autoPlanCutsProgressPct" class="shrink-0 font-mono font-bold text-accent">0%</span>
-        </div>
-        <div class="w-full h-1.5 rounded-full bg-surface border border-line overflow-hidden">
-          <div id="autoPlanCutsProgressBar" class="h-full rounded-full transition-all duration-300 bg-action" style="width: 0%;"></div>
-        </div>
-      </div>
-
-      <!-- 默认收起的全局画面规则输入框 -->
-      <div id="globalPromptDrawer" class="hidden pt-1 border-t border-line">
-        <textarea id="globalPromptInput" rows="2" class="w-full px-3 py-1.5 text-xs rounded-lg bg-input border border-line text-ink focus:outline-none focus:border-ink" placeholder="在此输入你的 AI 画面生成规则..."></textarea>
-      </div>
-    </div>
-
-    <!-- 视觉镜头主表格 -->
-    <div id="producerTableCard" class="card rounded-2xl overflow-hidden border border-line">
-      <div id="producerSceneList" class="scene-list max-h-[calc(100vh-210px)] min-h-[520px] overflow-y-auto overflow-x-auto">
+      <div id="producerTableCard" class="card rounded-xl border border-line">
         <table class="w-full lg:table-fixed text-left text-xs db-table border-collapse" role="table" aria-label="分镜列表">
           <thead role="rowgroup">
             <tr class="text-ink-secondary font-bold uppercase tracking-wider text-[11px]" role="row">
-              <th role="columnheader" scope="col" class="p-3 lg:w-44 text-center">镜头序号 / 时长</th>
+              <th role="columnheader" scope="col" class="p-2 lg:w-44 text-center">
+                <div class="flex items-center justify-center gap-1.5">
+                  <span>镜头序号 / 时长</span>
+                  <button type="button" onclick="scrollToProducerOverview()" class="hidden lg:inline-flex px-1.5 py-1 rounded-md border border-line bg-surface hover:bg-muted text-[10px] font-bold whitespace-nowrap">↑ 回到总览</button>
+                </div>
+              </th>
               <th role="columnheader" scope="col" class="p-3">当前镜头旁白与素材预览（支持点字切画面）</th>
               <th role="columnheader" scope="col" class="p-3 lg:w-36">画面方式</th>
               <th role="columnheader" scope="col" class="p-3 lg:w-[40%]">📥 素材下载与 AI 剪辑 / 🎨 AI 生成画面（随画面方式切换）</th>
@@ -148,16 +156,15 @@
           </tbody>
         </table>
       </div>
-
-      <div class="scene-save-bar p-3 bg-subtle border-t border-line flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <span class="text-[11px] text-ink-muted">💡 点击镜头内的生成按钮，可使用指定的 AI 模型查看 16:9 画面预览。</span>
-        </div>
-        <button onclick="saveAll()" class="px-4 py-1.5 rounded-lg bg-action hover:bg-action-hover text-ink-inverse text-xs font-bold transition">
-          💾 保存修改并同步渲染
-        </button>
-      </div>
     </div>
 
+    <div class="scene-save-bar px-3 py-2 bg-subtle border border-line rounded-xl flex items-center justify-between">
+      <div class="hidden lg:flex items-center gap-3">
+        <span class="text-[11px] text-ink-muted">💡 点击镜头内的生成按钮，可使用指定的 AI 模型查看 16:9 画面预览。</span>
+      </div>
+      <button type="button" onclick="saveAll()" class="px-4 py-1.5 rounded-lg bg-action hover:bg-action-hover text-ink-inverse text-xs font-bold transition">
+        💾 保存修改并同步渲染
+      </button>
+    </div>
   </div>
   <!-- 视觉分镜制作台 (Producer Workspace) 结束 -->

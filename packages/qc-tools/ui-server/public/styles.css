@@ -110,6 +110,52 @@
     .dropzone-hover { border-color: var(--tone-info-solid) !important; background-color: var(--tone-info-bg) !important; }
     .scene-field-label { display: none; }
 
+    .producer-header-menu { position: relative; }
+    .producer-header-trigger {
+      display: flex;
+      align-items: center;
+      gap: 0.375rem;
+      padding: 0.375rem 0.75rem;
+      border: 1px solid var(--border-strong);
+      border-radius: 0.75rem;
+      background: var(--bg-surface);
+      font-size: 0.75rem;
+      font-weight: 700;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .producer-header-trigger::-webkit-details-marker { display: none; }
+    .producer-header-trigger:hover,
+    .producer-header-menu[open] > summary { background: var(--bg-subtle); }
+    .producer-header-dropdown {
+      position: absolute;
+      z-index: 40;
+      inset-inline-end: 0;
+      top: calc(100% + 0.375rem);
+      width: 15rem;
+      padding: 0.25rem;
+      border: 1px solid var(--border-strong);
+      border-radius: 0.75rem;
+      background: var(--bg-surface);
+      box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+    }
+    .producer-header-dropdown button {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      width: 100%;
+      padding: 0.5rem 0.625rem;
+      border-radius: 0.5rem;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-align: start;
+    }
+    .producer-header-dropdown button:enabled:hover,
+    .producer-header-dropdown button:focus-visible { background: var(--bg-subtle); }
+    .producer-header-dropdown button:disabled { cursor: default; }
+    #producerHeaderActions { z-index: 40; }
+
     @media (max-width: 1023px) {
       body.studio-page {
         padding: 0.75rem 0.75rem calc(1.5rem + env(safe-area-inset-bottom, 0px)) 0.75rem;
@@ -139,21 +185,26 @@
       .workspace-tabs { width: 100%; }
       .workspace-tabs button { flex: 1; justify-content: center; min-width: 0; padding-inline: 0.5rem; }
       #projectHeaderTitle { white-space: normal; }
-      #producerHeaderActions:not(.hidden), #writerHeaderActions:not(.hidden) {
+      #writerHeaderActions:not(.hidden) {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 0.5rem;
       }
-      #producerHeaderActions > *, #writerHeaderActions > * {
+      #writerHeaderActions > * {
         display: flex;
         align-items: center;
         justify-content: center;
         padding-inline: 0.5rem;
         text-align: center;
       }
-      #producerHeaderActions > :last-child:nth-child(odd),
       #writerHeaderActions > :last-child:nth-child(odd) {
         grid-column: 1 / -1;
+      }
+      .producer-header-menu { position: static; }
+      .producer-header-trigger { min-height: 44px; }
+      .producer-header-menu:first-child .producer-header-dropdown {
+        inset-inline-start: 0;
+        inset-inline-end: auto;
       }
       .producer-timing-actions {
         display: grid;
@@ -176,7 +227,6 @@
       #writerSteps button > div { white-space: normal; }
       #wStep1ImportDuration, #importTargetDuration { flex: 1; }
 
-      #producerSceneList { max-height: none; min-height: 0; overflow: visible; }
       .scene-list .db-table { display: block; }
       .scene-list thead {
         position: absolute;
@@ -214,7 +264,7 @@
         font-size: 0.8125rem;
         font-weight: 700;
       }
-      .scene-save-bar { flex-wrap: wrap; gap: 0.75rem; }
+      .scene-save-bar { position: sticky; bottom: 0; z-index: 20; }
       .scene-save-bar button { width: 100%; }
       .scene-asset-actions { flex-wrap: wrap; gap: 0.5rem; }
 
@@ -274,11 +324,12 @@
       body.writer-compact-mode #viewWriterContainer > * { margin-top: 0 !important; }
       body.writer-compact-mode .writer-step-panel:not(.hidden) { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 
+      body.producer-compact-mode #appWorkspaceBar { flex-wrap: nowrap; }
+      body.producer-compact-mode #appWorkspaceBar > :first-child { flex: 1; }
+      body.producer-compact-mode #workspaceHeaderActions { flex-shrink: 0; }
       body.producer-compact-mode #viewProducerContainer:not(.hidden) { flex: 1 1 0%; min-height: 0; display: flex; flex-direction: column; gap: 0.5rem; }
       body.producer-compact-mode #viewProducerContainer > * { margin-top: 0 !important; flex-shrink: 0; }
-      body.producer-compact-mode #producerTableCard { flex: 1 1 0%; min-height: 0; display: flex; flex-direction: column; }
-      body.producer-compact-mode #producerSceneList { flex: 1 1 0%; min-height: 0; max-height: none; overflow-y: auto; overflow-x: auto; }
-      body.producer-compact-mode .scene-save-bar { flex-shrink: 0; }
+      #producerSceneList { flex: 1 1 0%; min-height: 0; overflow: auto; scroll-padding-block-start: 3rem; }
     }
 
     /* 桌面端发布台（宽度 >= 1024px）：无论全屏还是非全屏窗口，永远保持桌面三栏并排布局；

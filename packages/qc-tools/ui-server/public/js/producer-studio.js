@@ -1,3 +1,33 @@
+    const producerHeaderActions = document.getElementById('producerHeaderActions');
+
+    producerHeaderActions?.addEventListener('click', (event) => {
+      const button = event.target.closest('.producer-header-dropdown button');
+      if (!button) return;
+      const menu = button.closest('details');
+      if (document.activeElement === button) menu.querySelector('summary').focus();
+      menu.open = false;
+    });
+
+    document.addEventListener('click', (event) => {
+      producerHeaderActions?.querySelectorAll('details[open]').forEach((menu) => {
+        if (!menu.contains(event.target)) menu.open = false;
+      });
+    });
+
+    producerHeaderActions?.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      const menu = event.target.closest('details[open]');
+      if (!menu) return;
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    });
+
+    function scrollToProducerOverview() {
+      document.getElementById('producerSceneList').scrollTo({ top: 0 });
+      window.scrollTo({ top: 0 });
+      document.getElementById('toggleGlobalPromptBtn').focus({ preventScroll: true });
+    }
+
     async function loadWorkflow() {
       try {
         bindModelPrefAutoSave();
