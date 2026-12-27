@@ -19,7 +19,8 @@ function isExclusiveBusy(lease, project, { ignoreVoiceJob = false } = {}) {
 function isBusy(lease, project, options) {
   return isExclusiveBusy(lease, project, options)
     || Boolean((lease?.activeDownloads || 0) > 0)
-    || Boolean((lease?.activeKeywords || 0) > 0);
+    || Boolean((lease?.activeKeywords || 0) > 0)
+    || Boolean((lease?.activeImages || 0) > 0);
 }
 
 export function projectRevision(projectId) {
@@ -162,11 +163,18 @@ export async function protectProjectWrite(req, res, url, fallbackProject) {
   const cancelling = url.pathname === '/api/voicebox/cancel';
   const concurrentDownload = url.pathname === '/api/download-url-asset';
   const concurrentKeyword = url.pathname === '/api/extract-search-keywords';
+  const concurrentImage = ['/api/generate-ppt', '/api/generate-visual'].includes(url.pathname)
+    && req.bodyJson?.visualTarget === 'image';
   if (concurrentDownload) {
     if (isExclusiveBusy(lease, project)) {
       reply(res, 409, { error: '工程内容已经更新或操作仍在执行。当前输入已保留，请刷新后核对再保存' }); return true;
     }
     lease.activeDownloads = (lease.activeDownloads || 0) + 1;
+  } else if (concurrentImage) {
+    if (isExclusiveBusy(lease, project)) {
+      reply(res, 409, { error: '工程内容已经更新或操作仍在执行。当前输入已保留，请刷新后核对再保存' }); return true;
+    }
+    lease.activeImages = (lease.activeImages || 0) + 1;
   } else if (concurrentKeyword) {
     if (isExclusiveBusy(lease, project, { ignoreVoiceJob: true })) {
       reply(res, 409, { error: '工程内容已经更新或操作仍在执行。当前输入已保留，请刷新后核对再保存' }); return true;
@@ -184,6 +192,7 @@ export async function protectProjectWrite(req, res, url, fallbackProject) {
     if (completed) return;
     completed = true;
     if (concurrentDownload) lease.activeDownloads = Math.max(0, (lease.activeDownloads || 0) - 1);
+    else if (concurrentImage) lease.activeImages = Math.max(0, (lease.activeImages || 0) - 1);
     else if (concurrentKeyword) lease.activeKeywords = Math.max(0, (lease.activeKeywords || 0) - 1);
     else lease.busy = false;
     lease.expiresAt = Date.now() + lifetime;

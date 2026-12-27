@@ -258,6 +258,7 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       const kws = Array.isArray(s.content_keywords) && s.content_keywords.length > 0 ? s.content_keywords : [];
       const imgPrompt = (customPrompt || `${s.narration_text}，${kws.join('，')}`) + '，超清写实摄影，8k电影画质，真实光影';
 
+      const originalAssetId = s.final_asset_id || null;
       try {
         const remoteImgUrl = await callGatewayImageGeneration(
           {
@@ -276,29 +277,41 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
 
         await downloadRemoteMedia(remoteImgUrl, localDiskPath, normalizedCfg.apiKey);
 
-        const assetId = registerGeneratedAsset(curPaths, targetProject, s.scene_id, relPath, 'image', null);
-
-        s.source_mode = 'ai_generated_image';
-        s.final_asset_id = assetId;
-        s.visual_type = 'photo_motion';
-        s.scene_type = 'photo_motion';
-        s.status = 'READY_APPROVED';
-        s.review_status = 'APPROVED';
-        s.human_review_required = false;
-        s.preview_image_url = `/public/${targetProject}/${relPath}?t=${Date.now()}`;
-        s.target_visual_mode = 'image';
-
-        syncTableToManifest(targetManifest);
-        fs.writeFileSync(curPaths.manifestPath, JSON.stringify(targetManifest, null, 2), 'utf8');
-        recompileProject(targetProject);
+        const { assetId, manifest: committedManifest, bound, previewUrl } = await withProjectCommitLock(targetProject, async () => {
+          const latest = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
+          const current = (latest.scenes || []).find((sc) => sc.scene_id === sceneId);
+          if (!current) throw new Error('生图完成时镜头已不存在：' + sceneId);
+          const assetId = registerGeneratedAsset(curPaths, targetProject, sceneId, relPath, 'image', null);
+          const bound = (current.final_asset_id || null) === originalAssetId;
+          const previewUrl = `/public/${targetProject}/${relPath}?t=${Date.now()}`;
+          if (bound) {
+            current.source_mode = 'ai_generated_image';
+            current.final_asset_id = assetId;
+            current.visual_type = 'photo_motion';
+            current.scene_type = 'photo_motion';
+            current.status = 'READY_APPROVED';
+            current.review_status = 'APPROVED';
+            current.human_review_required = false;
+            current.preview_image_url = previewUrl;
+            current.target_visual_mode = 'image';
+            current.ppt_slide_spec = { ...current.ppt_slide_spec, custom_prompt: customPrompt || current.ppt_slide_spec?.custom_prompt || '' };
+            syncTableToManifest(latest);
+            fs.writeFileSync(curPaths.manifestPath, JSON.stringify(latest, null, 2), 'utf8');
+            recompileProject(targetProject);
+          }
+          return { assetId, manifest: latest, bound, previewUrl };
+        });
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(JSON.stringify({
           ok: true,
-          manifest: targetManifest,
-          previewUrl: s.preview_image_url,
+          manifest: committedManifest,
+          previewUrl,
           assetId,
-          message: `🖼️ 镜头 ${s.scene_id} 超清实景图已由 ${normalizedCfg.imageModel} 成功生成并挂载！`
+          bound,
+          message: bound
+            ? `🖼️ 镜头 ${s.scene_id} 超清实景图已由 ${normalizedCfg.imageModel} 成功生成并挂载！`
+            : `🖼️ 镜头 ${s.scene_id} 的图片已生成并保存到素材库；镜头已绑定其他素材，未覆盖。`
         }));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });

@@ -386,6 +386,7 @@ function onFileDragOver(e, idx) {
 
     async function generateRowPpt(idx) {
       const scene = manifestData.scenes[idx];
+      const projectId = activeProjectId;
       const targetMode = scene.target_visual_mode || (scene.visual_type === 'broll_video' ? 'video' : scene.visual_type === 'photo_motion' ? 'image' : 'video');
       const btn = document.getElementById('gen_btn_' + idx);
       const originalText = btn ? btn.innerHTML : '';
@@ -409,11 +410,11 @@ function onFileDragOver(e, idx) {
 
       try {
         await window._pendingModeSaves?.[scene.scene_id];
-        const res = await fetch('/api/generate-ppt?project=' + activeProjectId, {
+        const res = await fetch('/api/generate-ppt?project=' + encodeURIComponent(projectId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            projectId: activeProjectId,
+            projectId,
             sceneId: scene.scene_id,
             visualTarget: targetMode,
             globalPrompt,
@@ -425,9 +426,14 @@ function onFileDragOver(e, idx) {
           }),
         });
         const data = await res.json();
+        if (activeProjectId !== projectId) return;
         if (data.ok) {
-          manifestData = data.manifest;
-          await loadWorkflow();
+          const liveIdx = manifestData?.scenes?.findIndex((s) => s.scene_id === scene.scene_id) ?? -1;
+          const updatedScene = data.manifest?.scenes?.find((s) => s.scene_id === scene.scene_id);
+          if (liveIdx >= 0 && updatedScene && !activeUrlDownloads.has(JSON.stringify([projectId, scene.scene_id]))) {
+            manifestData.scenes[liveIdx] = updatedScene;
+            rerenderSceneRow(liveIdx);
+          }
           showToast('✨ ' + (data.message || ('镜头 ' + scene.scene_id + ' 画面生成成功！')));
         } else {
           showToast('❌ 生成失败: ' + (data.error || '未知错误'));

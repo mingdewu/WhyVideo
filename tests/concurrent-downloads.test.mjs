@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { createDownloadScheduler, withProjectCommitLock } from '../packages/qc-tools/ui-server/lib/download-service.mjs';
@@ -176,6 +177,22 @@ setTimeout(() => {
   const ownerCookie = 'whyvideo_session=' + store.createSession(owner.id);
   const otherCookie = 'whyvideo_session=' + store.createSession(other.id);
 
+  let releaseImage;
+  let signalImageStarted;
+  const imageStarted = new Promise((resolve) => { signalImageStarted = resolve; });
+  const gateway = http.createServer((req, res) => {
+    signalImageStarted();
+    releaseImage = () => {
+      releaseImage = null;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }] }));
+    };
+  });
+  await new Promise((resolve) => gateway.listen(0, '127.0.0.1', resolve));
+  fs.writeFileSync(path.join(authDir, 'shared-services.json'), JSON.stringify({
+    apiKey: 'test-key', imageModel: 'test-image', baseUrl: `http://127.0.0.1:${gateway.address().port}`,
+  }));
+
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   let serverLog = '';
@@ -267,7 +284,31 @@ setTimeout(() => {
       assert.ok(returnedIds.includes(scene.final_asset_id));
     }
     assert.equal(new Set(diskManifest.scenes.map((s) => s.final_asset_id)).size, 3);
+
+    const imageRequest = fetch(`${base}/api/generate-ppt?project=project_a`, {
+      method: 'POST',
+      headers: { cookie: ownerCookie, origin: base, 'Content-Type': 'application/json', 'X-Edit-Token': ownerToken },
+      body: JSON.stringify({ projectId: 'project_a', sceneId: 'Shot-001', visualTarget: 'image', manifest: diskManifest }),
+    });
+    await imageStarted;
+    const duringImage = await Promise.all([
+      postDownload(ownerCookie, ownerToken, 'Shot-001'),
+      postDownload(ownerCookie, ownerToken, 'Shot-002'),
+    ]);
+    const downloads = await Promise.all(duringImage.map((r) => r.json()));
+    assert.ok(downloads.every((body) => body.ok), JSON.stringify(downloads));
+    releaseImage();
+    const imageResult = await (await imageRequest).json();
+    assert.equal(imageResult.ok, true, JSON.stringify(imageResult));
+    assert.equal(imageResult.bound, false);
+    const finalManifest = JSON.parse(fs.readFileSync(path.join(dir, 'projects/project_a/data/scene-manifest.json'), 'utf8'));
+    assert.equal(finalManifest.scenes[0].final_asset_id, downloads[0].uploadedAsset.asset_id);
+    assert.equal(finalManifest.scenes[1].final_asset_id, downloads[1].uploadedAsset.asset_id);
+    const finalAssets = JSON.parse(fs.readFileSync(path.join(dir, 'projects/project_a/data/asset-index.json'), 'utf8'));
+    assert.ok(finalAssets.assets.some((asset) => asset.asset_id === imageResult.assetId));
   } finally {
+    if (releaseImage) releaseImage();
+    gateway.close();
     child.kill('SIGTERM');
     await new Promise((resolve) => child.once('exit', resolve));
     fs.rmSync(dir, { recursive: true, force: true });
