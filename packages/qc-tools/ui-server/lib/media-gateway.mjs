@@ -7,6 +7,7 @@ import { callOpenRouterText, extractJsonFromText } from './llm-gateway.mjs';
 import { renderProducerPrompt } from '../../producer-prompts.mjs';
 import { scenesText, sceneSpokenRanges, spokenIndex } from '../../narration-timing.mjs';
 import { readImageDimensions } from '../../image-dimensions.mjs';
+import { CODEX_IMAGE_MODEL, generateCodexImage } from './codex-image.mjs';
 
 /**
  * 调用大模型为每个镜头从原文中挑出 1~2 个"画面最先要表现的具体词"。
@@ -382,13 +383,14 @@ export function registerGeneratedAsset(curPaths, projectId, sceneId, relPath, ty
     try { assetIdx = JSON.parse(fs.readFileSync(curPaths.assetIndexPath, 'utf8')); } catch (e) {}
   }
   const assetId = `AST-${type.toUpperCase()}-${sceneId.toUpperCase()}-${Date.now().toString().slice(-4)}`;
+  const imageDimensions = type === 'image' ? readImageDimensions(path.join(curPaths.publicDir, relPath)) : null;
   const assetRecord = {
     asset_id: assetId,
     path: relPath,
     file_path: `projects/${projectId}/public/${relPath}`,
     type: type,
     media_type: type,
-    resolution: '1920x1080',
+    resolution: imageDimensions ? `${imageDimensions.width}x${imageDimensions.height}` : '1920x1080',
     duration_seconds: durationSec,
     duration_sec: durationSec,
     license_status: 'approved',
@@ -905,9 +907,10 @@ export async function callGatewayVideoGeneration({ apiKey, baseUrl = 'https://op
 
 // 统一 AI 超清实景生图器 (支持 OpenRouter 原生 /api/v1/images、FLUX 3、FLUX.2、Recraft、Gemini Image 等)
 export async function callGatewayImageGeneration({ apiKey, baseUrl = 'https://openrouter.ai/api/v1', imageModel = 'black-forest-labs/flux-3-image' }, prompt) {
+  let model = imageModel.trim();
+  if (model === CODEX_IMAGE_MODEL) return generateCodexImage(prompt);
   if (!apiKey) throw new Error('未配置 API Key');
   const base = baseUrl.trim().replace(/\/+$/, '');
-  let model = imageModel.trim();
 
   // 智能映射：将用户输入的 FLUX.1 (如 black-forest-labs/flux-1-schnell) 自动映射为 OpenRouter 官方的 FLUX 3
   if (

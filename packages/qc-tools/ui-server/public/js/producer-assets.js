@@ -376,7 +376,11 @@ function onFileDragOver(e, idx) {
       if (!sc.ppt_slide_spec.custom_prompt) {
         sc.ppt_slide_spec.custom_prompt = extractLocalSmartPrompt(sc.narration_text, mode, sc.keywords || sc.content_keywords, sc.visual_type || 'data_card');
       }
-      rerenderSceneRow(idx);
+      if (!sc.source_mode || sc.source_mode === 'manual_upload') {
+        setMode(idx, 'ai_ppt_slide');
+      } else {
+        rerenderSceneRow(idx);
+      }
       showToast('🎯 镜头 ' + sc.scene_id + ' 视觉形式已切换为: ' + (mode === 'video' ? '🎬 实体视频 (MP4)' : mode === 'image' ? '🖼️ 超写实图' : '📊 AI 动态卡片'));
     }
 
@@ -404,6 +408,7 @@ function onFileDragOver(e, idx) {
         : (scene.visual_type || 'broll_video');
 
       try {
+        await window._pendingModeSaves?.[scene.scene_id];
         const res = await fetch('/api/generate-ppt?project=' + activeProjectId, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

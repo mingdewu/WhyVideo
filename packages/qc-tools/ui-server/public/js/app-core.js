@@ -474,7 +474,6 @@
       ['writerModel', 'currentWriterModelInput'],
       ['videoModel', 'currentVideoModelInput'],
       ['textModel', 'currentTextModelInput'],
-      ['imageModel', 'currentImageModelInput'],
       ['bgmModel', 'currentBgmModelInput'],
       ['keywordModel', 'currentKeywordModelInput'],
       ['translateModel', 'currentTranslateModelInput'],
@@ -510,7 +509,6 @@
         if (prefs.writerModel) visualConfig.writerModel = prefs.writerModel;
         if (prefs.videoModel) visualConfig.videoModel = prefs.videoModel;
         if (prefs.textModel) visualConfig.textModel = prefs.textModel;
-        if (prefs.imageModel) visualConfig.imageModel = prefs.imageModel;
         if (prefs.bgmModel) visualConfig.bgmModel = prefs.bgmModel;
         if (prefs.keywordModel) visualConfig.keywordModel = prefs.keywordModel;
         if (prefs.translateModel) visualConfig.translateModel = prefs.translateModel;
@@ -754,7 +752,12 @@
     }
 
 
-    const modelCatalogCache = { text: [], video: [], image: [], audio: [] };
+    const modelCatalogCache = {
+      text: [],
+      video: [],
+      image: [{ id: 'codex-cli', name: 'Codex CLI（本机 ChatGPT 登录）' }],
+      audio: [],
+    };
     const modelCatalogMeta = { text: null, video: null, image: null };
     const MODEL_SELECT_CONFIGS = {
       writer:  { catalog: 'text',  selectId: 'writerModelSelect',  inputId: 'currentWriterModelInput',  searchId: 'writerModelSearch',  placeholder: '🔽 选择文案大模型' },

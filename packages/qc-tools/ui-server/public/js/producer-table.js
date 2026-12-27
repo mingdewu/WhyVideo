@@ -325,27 +325,7 @@ window.observeLazySceneVideos = observeLazySceneVideos;
           `;
         }
 
-        td5.innerHTML = `
-          <div class="space-y-2 ${isAi ? '' : 'inactive-visual-editor opacity-40 pointer-events-none'}">
-            <!-- 视觉呈现形态三态切换 -->
-            <div class="flex items-center p-0.5 rounded-lg bg-subtle border border-line text-[10px] font-bold">
-              <button type="button" onclick="setVisualTarget(${idx}, 'video')"
-                class="flex-1 py-1 rounded text-center transition ${curTargetMode === 'video' ? 'text-ink-inverse shadow font-black bg-ok-solid hover:bg-ok-hover' : 'text-ink-muted hover:text-ink'}">
-                🎬 实体视频
-              </button>
-              <button type="button" onclick="setVisualTarget(${idx}, 'image')"
-                class="flex-1 py-1 rounded text-center transition ${curTargetMode === 'image' ? 'bg-info-solid text-ink-inverse shadow font-black' : 'text-ink-muted hover:text-ink'}">
-                🖼️ 超写实图
-              </button>
-              <button type="button" onclick="setVisualTarget(${idx}, 'card')"
-                class="flex-1 py-1 rounded text-center transition ${curTargetMode === 'card' ? 'bg-action text-ink-inverse shadow font-black' : 'text-ink-muted hover:text-ink'}">
-                📊 动效卡片
-              </button>
-            </div>
-
-            ${innerContent}
-          </div>
-        `;
+        td5.innerHTML = `<div class="space-y-2">${innerContent}</div>`;
 
         // 6. 桌面拖拽放置框 + 在线检验播放器 + 一句话 AI 剪辑
         const td6 = document.createElement('td');
@@ -679,6 +659,21 @@ window.observeLazySceneVideos = observeLazySceneVideos;
         `;
 
         const tdVisual = isAi ? td5 : td6;
+        const visualOptions = [
+          ['video', '🎬 实体视频', 'bg-ok-solid hover:bg-ok-hover'],
+          ['image', '🖼️ 超写实图', 'bg-info-solid'],
+          ['card', '📊 动效卡片', 'bg-action'],
+        ];
+        const visualSelector = document.createElement('div');
+        visualSelector.className = 'mb-2 flex flex-wrap items-center p-0.5 rounded-lg bg-subtle border border-line text-[10px] font-bold';
+        visualSelector.setAttribute('role', 'group');
+        visualSelector.setAttribute('aria-label', 'AI 生成画面方式');
+        visualSelector.innerHTML = visualOptions.map(([mode, label, activeClass]) => {
+          const selected = isAi && curTargetMode === mode;
+          return `<button type="button" onclick="setVisualTarget(${idx}, '${mode}')" aria-pressed="${selected}"
+            class="flex-1 px-1 py-1 whitespace-nowrap rounded text-center transition ${selected ? activeClass + ' text-ink-inverse shadow font-black' : 'text-ink-muted hover:text-ink'}">${label}</button>`;
+        }).join('');
+        tdVisual.prepend(visualSelector);
         [td1, td2, td4, tdVisual, td7].forEach((cell, column) => {
           cell.setAttribute('role', 'cell');
           if (SCENE_FIELD_LABELS[column]) {

@@ -19,6 +19,7 @@ import {
   callGatewayImageGeneration,
 } from '../lib/media-gateway.mjs';
 import { getVoiceSttCapabilities, transcribeAudioBuffer } from '../lib/voice-stt.mjs';
+import { CODEX_IMAGE_MODEL } from '../lib/codex-image.mjs';
 
 const ALLOWED_SOURCE_MODES = new Set(['manual_upload', 'ai_ppt_slide', 'ai_generated_image', 'ai_generated_video']);
 
@@ -277,7 +278,8 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
         );
 
         const safeScene = s.scene_id.toLowerCase().replace(/[^a-z0-9]/g, '_');
-        const fileName = `${safeScene}_ai_${Date.now()}.jpg`;
+        const extension = remoteImgUrl.startsWith('data:image/png;') ? 'png' : 'jpg';
+        const fileName = `${safeScene}_ai_${Date.now()}.${extension}`;
         const relPath = `assets/images/${fileName}`;
         const localDiskPath = path.join(curPaths.publicDir, relPath);
 
@@ -346,8 +348,8 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       const layoutStyle = templateStylePrompts[chosenTemplate] || templateStylePrompts.data_card;
       const cardImgPrompt = `${activePrompt}，${layoutStyle}，16:9 商业演讲信息图PPT动态卡片，高端海报质感，排版清晰美观，8k超高分辨率`;
 
-      // 未配置外部生图 API Key 时：调用 Remotion 原生离线卡片引擎进行即时渲染
-      if (!normalizedCfg.apiKey) {
+      // 未启用 Codex 且未配置外部生图 API Key 时，使用 Remotion 原生卡片。
+      if (!normalizedCfg.apiKey && normalizedCfg.imageModel.trim() !== CODEX_IMAGE_MODEL) {
         s.source_mode = 'ai_ppt_slide';
         s.visual_type = chosenTemplate;
         s.scene_type = chosenTemplate;
@@ -383,7 +385,8 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
         );
 
         const safeScene = s.scene_id.toLowerCase().replace(/[^a-z0-9]/g, '_');
-        const fileName = `${safeScene}_card_${Date.now()}.jpg`;
+        const extension = remoteImgUrl.startsWith('data:image/png;') ? 'png' : 'jpg';
+        const fileName = `${safeScene}_card_${Date.now()}.${extension}`;
         const relPath = `assets/images/${fileName}`;
         const localDiskPath = path.join(curPaths.publicDir, relPath);
 

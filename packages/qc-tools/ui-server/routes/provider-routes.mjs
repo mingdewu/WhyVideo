@@ -3,6 +3,7 @@ import path from 'path';
 import { spawnSync } from 'child_process';
 import { getPaths, readBody } from '../lib/config.mjs';
 import { getWriterTavilyKey, getMeowloadApiKey } from '../lib/llm-gateway.mjs';
+import { CODEX_IMAGE_MODEL } from '../lib/codex-image.mjs';
 
 export async function handleProviderRoutes(req, res, { url, pathname, queryProject }) {
   // 4.1 测试各平台 API 连接 (OpenRouter / SiliconFlow / Runway / Remotion)
@@ -417,8 +418,9 @@ export async function handleProviderRoutes(req, res, { url, pathname, queryProje
     return res.end(JSON.stringify({ ok: true, source: 'fallback', count: fallbackVideoModels.length, error: lastErr, models: fallbackVideoModels }));
   }
 
-  // 4.17 获取 OpenRouter 原生支持的全部 AI 生图模型列表
+  // 4.17 获取本机 Codex CLI 及 OpenRouter 生图模型列表
   if (req.method === 'GET' && pathname === '/api/openrouter-image-models') {
+    const codexModel = { id: CODEX_IMAGE_MODEL, name: 'Codex CLI（本机 ChatGPT 登录）' };
     const curPaths = getPaths(queryProject);
     let savedKey = '';
     if (fs.existsSync(curPaths.promptConfigPath)) {
@@ -448,6 +450,7 @@ export async function handleProviderRoutes(req, res, { url, pathname, queryProje
           }))
           .filter((m) => m.id)
           .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        list.unshift(codexModel);
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(JSON.stringify({ ok: true, source: 'live', count: list.length, models: list }));
       }
@@ -457,6 +460,7 @@ export async function handleProviderRoutes(req, res, { url, pathname, queryProje
       console.error('Failed to fetch openrouter image models:', e.message);
     }
     const fallbackImageModels = [
+      codexModel,
       { id: 'black-forest-labs/flux-3-image', name: 'FLUX 3 Image' },
       { id: 'black-forest-labs/flux.2-max', name: 'FLUX.2 Max' },
       { id: 'recraft/recraft-v4.1', name: 'Recraft V4.1' },

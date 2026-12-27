@@ -176,8 +176,11 @@ export async function downloadUrlAsset(body, queryProject) {
     };
 
     const meowloadCli = resolveMeowloadCli();
+    const ytDlpCli = [process.env.WHYVIDEO_YTDLP_CLI, '/opt/homebrew/bin/yt-dlp', '/usr/local/bin/yt-dlp']
+      .find((candidate) => candidate && fs.existsSync(candidate))
+      || spawnSync('which', ['yt-dlp'], { encoding: 'utf8' }).stdout?.trim();
 
-    if (!directMedia && !meowloadCli) {
+    if (!directMedia && !meowloadCli && !ytDlpCli) {
       updateDlProgress(0, '未检测到本机哼哼猫客户端', { done: true, error: '未检测到本机哼哼猫客户端 CLI (meowload)' });
       responseStatus = 400;
       return { status: responseStatus, body: {
@@ -544,6 +547,25 @@ export async function downloadUrlAsset(body, queryProject) {
           if (files.length === 0 && !meowloadCli) {
             throw new Error('直连高清媒体截取失败，请检查链接是否有效或重试');
           }
+        }
+
+        if (files.length === 0 && !directMedia && ytDlpCli && !process.env.WHYVIDEO_MEOWLOAD_CLI) {
+          updateDlProgress(16, '正在解析网页并下载视频...');
+          const args = [
+            '--ignore-config', '--no-playlist', '--no-progress', '--no-part',
+            '-f', 'bestvideo[height<=1080]+bestaudio/best[height<=1080]/best',
+            '--merge-output-format', 'mp4',
+            '-o', path.join(tmpDir, 'video.%(ext)s'),
+            '--', targetUrl,
+          ];
+          const result = await runAsyncCmd(ytDlpCli, args, 300000);
+          if (result.status !== 0) {
+            const detail = (result.stderr || result.stdout || '').trim().split(/[\r\n]+/).pop();
+            throw new Error(`网页视频下载失败：${detail || '请检查链接和视频访问权限'}`);
+          }
+          files = collectMediaFiles(tmpDir);
+          if (!files.length) throw new Error('网页解析完成，但没有找到视频文件');
+          updateDlProgress(78, '下载完成，正在截取片段...');
         }
 
         // 当指定了截取区间时，优先通过 meowload info 解析直链并用 ffmpeg -ss/-t 远程按段抓取（不下载整片）

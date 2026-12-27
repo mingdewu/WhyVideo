@@ -206,7 +206,6 @@
         border-radius: 0.75rem 0.75rem 0 0;
       }
       .scene-list td:nth-child(2) textarea { min-height: 6rem; }
-      .scene-list td:has(.inactive-visual-editor) { display: none; }
       .scene-list .db-table td + td { border-top: 1px solid var(--border-default); }
       .scene-field-label {
         display: block;

@@ -4,6 +4,9 @@
         restoreModelPrefsFromLocal();
         const shared = await loadSharedServices();
         visualConfig = { ...visualConfig, ...shared, apiKey: shared.apiKeyConfigured ? '••••••••' : '' };
+        const imageModelInput = document.getElementById('currentImageModelInput');
+        if (imageModelInput && shared.imageModel) imageModelInput.value = shared.imageModel;
+        updateModelHeaderBadges();
         loadOpenRouterModels();
         loadOpenRouterVideoModels();
         loadOpenRouterImageModels();

@@ -16,6 +16,7 @@ import {
   cancelEnglishDubJob,
 } from '../lib/english-dub-service.mjs';
 import { callGatewayImageGeneration, downloadRemoteMedia } from '../lib/media-gateway.mjs';
+import { CODEX_IMAGE_MODEL } from '../lib/codex-image.mjs';
 import {
   createAuthorizationUrl,
   disconnectOAuth,
@@ -599,8 +600,13 @@ export async function handlePublishRoutes(req, res, { url, pathname, paths, quer
       let cfg = {};
       try { cfg = JSON.parse(fs.readFileSync(paths.promptConfigPath, 'utf8')); } catch {}
       const normalizedCfg = normalizePromptConfig(cfg);
+      const effectiveCoverModel = (normalizedCfg.publishCoverModel || normalizedCfg.imageModel || '').trim();
+      const usesCodex = effectiveCoverModel === CODEX_IMAGE_MODEL;
+      if (usesCodex && req.user?.role === 'user' && normalizedCfg.imageModel.trim() !== CODEX_IMAGE_MODEL) {
+        return respond(403, { error: '请由超级用户在共享服务设置中启用 Codex CLI 生图。' });
+      }
       const apiKey = (normalizedCfg.apiKey || process.env.OPENROUTER_API_KEY || '').trim();
-      if (!apiKey) {
+      if (!usesCodex && !apiKey) {
         return respond(400, { error: '未配置 API Key，请先在视觉分镜台右上角「AI 全流程模型调度中心」配置 API Key 与生图模型。' });
       }
       const titleHint = typeof body.title === 'string' && body.title.trim()
@@ -613,7 +619,6 @@ export async function handlePublishRoutes(req, res, { url, pathname, paths, quer
       if (!coverTpl.includes('{keywords}')) {
         coverPrompt = `${coverPrompt}，核心关键词与画面元素：${keywords}${titleHint}`;
       }
-      const effectiveCoverModel = (normalizedCfg.publishCoverModel || normalizedCfg.imageModel || '').trim();
       const remoteImgUrl = await callGatewayImageGeneration(
         { apiKey, baseUrl: normalizedCfg.baseUrl, imageModel: effectiveCoverModel },
         coverPrompt
