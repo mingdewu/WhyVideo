@@ -408,7 +408,9 @@ export function normalizeKeywordLang(lang) {
   return 'zh';
 }
 
-export async function callSearchKeywordExtractor(cfg, narrationText, projectContext = {}, chapterRef = '', projectDir = '', excludeKeyword = '', lang = 'zh', recentKeywords = []) {
+export async function callSearchKeywordExtractor(cfg, narrationText, {
+  projectDir = '', excludeKeyword = '', lang = 'zh', recentKeywords = [],
+} = {}) {
   const apiKey = (cfg.apiKey || '').trim();
   const baseUrl = (cfg.baseUrl || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
   const model = (cfg.keywordModel || cfg.textModel || cfg.model || 'deepseek/deepseek-chat').trim();
@@ -418,27 +420,18 @@ export async function callSearchKeywordExtractor(cfg, narrationText, projectCont
     throw new Error('未配置统一 API Key，请先在「AI 全流程模型调度中心」中填写 API Key');
   }
 
-  const projTitle = projectContext.title || '深度知识纪录片';
-  let systemPrompt = renderProducerPrompt(projectDir, 'P1_keywords', {
-    project_title: projTitle,
-    chapter_ref: chapterRef || '',
-  });
+  let systemPrompt = renderProducerPrompt(projectDir, 'P1_keywords');
 
   if (normalizedLang === 'en') {
     systemPrompt += `\n\n【本次输出语言覆盖：English】
 忽略上文中“纯中文”的要求，改为仅输出 **1 个** 最适合在 Pexels 等国际实拍空镜库检索的**纯英文**视觉搜索词：
-1. 必须优先锚定【本镜头旁白】中独有的具体主体、机构、信源、数据指标、物品或动作（如 "Harvard university campus"、"reading online news article"、"research report document"、"exam paper grading"），严禁忽略本句内容而回退到【视频主题参考】的套话。
-2. 必须使用纯英文（2~6 个空格分隔的具体名词/动作词，如 "crowded Tokyo train station"、"semiconductor cleanroom worker"），严禁出现任何汉字。
-3. 严禁出现 "documentary"、"montage"、"news footage" 等无效平台词，专注具体可见的画面主体、场景与动作；若提供了【近期已用搜索词】，必须换用全新的画面主体。
-4. 必须且仅返回合法 JSON 对象：{"keyword": "..."}。`;
+使用纯英文（2~6 个空格分隔的具体名词或动作词，如 "crowded Tokyo train station"），避免添加 "documentary"、"montage"、"news footage" 等词。`;
   } else if (normalizedLang === 'ja') {
     systemPrompt += `\n\n【本次输出语言覆盖：日本語】
 忽略上文中“纯中文”的要求，改为仅输出 **1 个** 最适合日本本土素材检索的**地道日语**视觉搜索词：
-1. 必须优先锚定【本镜头旁白】中独有的具体主体、机构、信源、物品或动作，严禁忽略本句内容而套用【视频主题参考】的重复套话。
-2. 使用自然日语词汇（汉字与假名组合，必要时可用空格或 JR/NHK 等常见日文缩写，如 "満員電車 通勤ラッシュ"、"京都 寺院 参拝"），当日本本土专有名词更精准时避免多余的“日本”前缀。
-3. 严禁出现中文简体专有套话或大段解释，专注具体可见的画面主体、场景与动作；若提供了【近期已用搜索词】，必须换用全新的画面主体。
-4. 必须且仅返回合法 JSON 对象：{"keyword": "..."}。`;
+使用自然日语词汇（汉字与假名组合，必要时可用空格或 JR/NHK 等常见日文缩写，如 "満員電車 通勤ラッシュ"、"京都 寺院 参拝"）。`;
   }
+  systemPrompt += `\n\n【本次取词范围】只根据【本镜头旁白】选一个可检索的画面细节。近期已用词只用于在同样贴合本句的选项中去重。只返回一个合法 JSON 对象：{"keyword": "..."}。`;
 
   const cleanRecent = Array.isArray(recentKeywords)
     ? Array.from(new Set(recentKeywords.map((k) => String(k || '').trim()).filter((k) => k && k !== excludeKeyword))).slice(0, 10)
@@ -447,17 +440,9 @@ export async function callSearchKeywordExtractor(cfg, narrationText, projectCont
     ? `\n【避开已用词】：请不要重复“${excludeKeyword}”，换一个同样贴合本句旁白的具体画面搜索词。`
     : '';
   const recentLine = cleanRecent.length > 0
-    ? `\n【近期已用搜索词（严禁重复或雷同，必须换新画面主体）】：${cleanRecent.join(' | ')}`
+    ? `\n【近期已用搜索词】：${cleanRecent.join(' | ')}`
     : '';
-  const langPromptSuffix = normalizedLang === 'en'
-    ? '请紧扣【本镜头旁白】的独有画面内容，直接输出 1 个唯一最佳纯英文搜索词（JSON 对象 {"keyword": "..."}）：'
-    : normalizedLang === 'ja'
-      ? '请紧扣【本镜头旁白】的独有画面内容，直接输出 1 个唯一最佳日语搜索词（JSON 对象 {"keyword": "..."}）：'
-      : '请紧扣【本镜头旁白】的独有画面内容，直接输出 1 个唯一最佳纯中文搜索词（JSON 对象 {"keyword": "..."}）：';
-  const userMessage = `【本镜头旁白】：${narrationText}${excludeLine}${recentLine}
-【视频主题参考（仅作代词消歧背景，严禁直接套用主题词）】：${projTitle}${chapterRef ? `\n【所属章节】：${chapterRef}` : ''}
-
-${langPromptSuffix}`;
+  const userMessage = `【本镜头旁白】：${narrationText}${excludeLine}${recentLine}`;
 
   const temperature = excludeKeyword ? 0.55 : (cleanRecent.length > 0 ? 0.4 : 0.35);
 

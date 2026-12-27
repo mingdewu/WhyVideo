@@ -191,7 +191,6 @@ const GITHUB_COPY_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="c
             projectId: activeProjectId,
             sceneId: scene.scene_id,
             narrationText: scene.narration_text || '',
-            chapterRef: scene.chapter_ref || '',
             keywordModel,
             lang: targetLang,
             excludeKeyword: forceChange ? prevKw : '',

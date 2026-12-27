@@ -50,7 +50,7 @@ test('callSearchKeywordExtractor passes requested language and returns normalize
     };
   };
   try {
-    const res = await callSearchKeywordExtractor({ apiKey: 'test' }, '东京早高峰地铁站非常拥挤', {}, '', '', '', 'en');
+    const res = await callSearchKeywordExtractor({ apiKey: 'test' }, '东京早高峰地铁站非常拥挤', { lang: 'en' });
     assert.equal(res.keyword, 'crowded Tokyo station');
     assert.equal(res.lang, 'en');
     assert.match(capturedBody.messages[0].content, /English/);
@@ -59,7 +59,7 @@ test('callSearchKeywordExtractor passes requested language and returns normalize
   }
 });
 
-test('callSearchKeywordExtractor prioritizes narration before title, passes recentKeywords, and retries 429', async () => {
+test('callSearchKeywordExtractor sends scene narration and deduplication hints only, and retries 429', async () => {
   const originalFetch = globalThis.fetch;
   let attempts = 0;
   let capturedBody = null;
@@ -85,20 +85,22 @@ test('callSearchKeywordExtractor prioritizes narration before title, passes rece
     const res = await callSearchKeywordExtractor(
       { apiKey: 'test' },
       '腾讯文章转述一项美国研究称，锁袋政策实施前三年',
-      { title: '为什么手机锁进袋子，学习未必就会变好？' },
-      '第4章',
-      '',
-      '',
-      'en',
-      ['student locking phone in pouch', 'students using phones in classroom']
+      {
+        lang: 'en',
+        excludeKeyword: 'research report document',
+        recentKeywords: ['student locking phone in pouch', 'students using phones in classroom'],
+      }
     );
     assert.equal(attempts, 2);
     assert.equal(res.keyword, 'reading online news article');
-    const userMsg = capturedBody.messages[1].content;
-    const narrationPos = userMsg.indexOf('【本镜头旁白】');
-    const titlePos = userMsg.indexOf('【视频主题参考');
-    assert.ok(narrationPos >= 0 && titlePos > narrationPos);
-    assert.match(userMsg, /student locking phone in pouch \| students using phones in classroom/);
+    const [systemMessage, userMessage] = capturedBody.messages;
+    assert.match(systemMessage.content, /只根据【本镜头旁白】/);
+    assert.match(systemMessage.content, /在同样贴合本句的选项中去重/);
+    assert.equal(userMessage.content, [
+      '【本镜头旁白】：腾讯文章转述一项美国研究称，锁袋政策实施前三年',
+      '【避开已用词】：请不要重复“research report document”，换一个同样贴合本句旁白的具体画面搜索词。',
+      '【近期已用搜索词】：student locking phone in pouch | students using phones in classroom',
+    ].join('\n'));
   } finally {
     globalThis.fetch = originalFetch;
   }

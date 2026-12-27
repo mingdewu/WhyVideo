@@ -57,7 +57,6 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       projectId,
       sceneId,
       narrationText = '',
-      chapterRef = '',
       keywordModel: overrideModel = '',
       excludeKeyword = '',
       recentKeywords = [],
@@ -98,10 +97,6 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
     if (fs.existsSync(curPaths.promptConfigPath)) {
       try { promptCfg = JSON.parse(fs.readFileSync(curPaths.promptConfigPath, 'utf8')); } catch (e) {}
     }
-    let projectContext = {};
-    if (fs.existsSync(curPaths.briefPath)) {
-      try { projectContext = JSON.parse(fs.readFileSync(curPaths.briefPath, 'utf8')); } catch (e) {}
-    }
     const normalizedCfg = normalizePromptConfig(promptCfg);
     if (overrideModel && String(overrideModel).trim()) {
       normalizedCfg.keywordModel = String(overrideModel).trim();
@@ -110,16 +105,12 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       ? recentKeywords.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 10)
       : [];
     try {
-      const result = await callSearchKeywordExtractor(
-        normalizedCfg,
-        narrationText,
-        projectContext,
-        chapterRef,
-        curPaths.projectDir,
+      const result = await callSearchKeywordExtractor(normalizedCfg, narrationText, {
+        projectDir: curPaths.projectDir,
         excludeKeyword,
-        normalizedLang,
-        cleanRecentKeywords
-      );
+        lang: normalizedLang,
+        recentKeywords: cleanRecentKeywords,
+      });
       if (persist && sceneId && fs.existsSync(curPaths.manifestPath)) {
         try {
           await withProjectCommitLock(targetProj, async () => {
