@@ -306,6 +306,25 @@ setTimeout(() => {
     assert.equal(finalManifest.scenes[1].final_asset_id, downloads[1].uploadedAsset.asset_id);
     const finalAssets = JSON.parse(fs.readFileSync(path.join(dir, 'projects/project_a/data/asset-index.json'), 'utf8'));
     assert.ok(finalAssets.assets.some((asset) => asset.asset_id === imageResult.assetId));
+
+    const cardStarted = new Promise((resolve) => { signalImageStarted = resolve; });
+    const cardRequest = fetch(`${base}/api/generate-ppt?project=project_a`, {
+      method: 'POST',
+      headers: { cookie: ownerCookie, origin: base, 'Content-Type': 'application/json', 'X-Edit-Token': ownerToken },
+      body: JSON.stringify({ projectId: 'project_a', sceneId: 'Shot-001', visualTarget: 'card', manifest: finalManifest }),
+    });
+    await cardStarted;
+    const cardDownloadResponse = await postDownload(ownerCookie, ownerToken, 'Shot-001');
+    const cardDownload = await cardDownloadResponse.json();
+    assert.equal(cardDownloadResponse.status, 200, JSON.stringify(cardDownload));
+    releaseImage();
+    const cardResult = await (await cardRequest).json();
+    assert.equal(cardResult.ok, true, JSON.stringify(cardResult));
+    const cardManifest = JSON.parse(fs.readFileSync(path.join(dir, 'projects/project_a/data/scene-manifest.json'), 'utf8'));
+    assert.equal(cardManifest.scenes[0].final_asset_id, cardDownload.uploadedAsset.asset_id);
+    assert.match(cardResult.message, /保留当前绑定/);
+    const cardAssets = JSON.parse(fs.readFileSync(path.join(dir, 'projects/project_a/data/asset-index.json'), 'utf8'));
+    assert.ok(cardAssets.assets.some((asset) => asset.path?.includes('_card_')));
   } finally {
     if (releaseImage) releaseImage();
     gateway.close();

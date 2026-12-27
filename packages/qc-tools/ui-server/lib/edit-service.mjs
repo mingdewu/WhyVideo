@@ -164,7 +164,7 @@ export async function protectProjectWrite(req, res, url, fallbackProject) {
   const concurrentDownload = url.pathname === '/api/download-url-asset';
   const concurrentKeyword = url.pathname === '/api/extract-search-keywords';
   const concurrentImage = ['/api/generate-ppt', '/api/generate-visual'].includes(url.pathname)
-    && req.bodyJson?.visualTarget === 'image';
+    && ['image', 'card'].includes(req.bodyJson?.visualTarget);
   if (concurrentDownload) {
     if (isExclusiveBusy(lease, project)) {
       reply(res, 409, { error: '工程内容已经更新或操作仍在执行。当前输入已保留，请刷新后核对再保存' }); return true;

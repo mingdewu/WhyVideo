@@ -338,7 +338,10 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       return res.end(JSON.stringify({ ok: false, error: '未找到待生成的卡片镜头 ' + (sceneId || '') }));
     }
 
+    let committedCardManifest = targetManifest;
+    let cardPreservedOtherAsset = false;
     for (const s of scenesToProcess) {
+      const originalAssetId = s.final_asset_id || null;
       const kws = Array.isArray(s.content_keywords) && s.content_keywords.length > 0 ? s.content_keywords : ['核心要点'];
       const chosenTemplate = (templateStyle && validCardTypes.includes(templateStyle))
         ? templateStyle
@@ -368,13 +371,18 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
           generated_model: 'Remotion Native Card',
           generated_at: new Date().toISOString()
         };
-        syncTableToManifest(targetManifest);
-        fs.writeFileSync(curPaths.manifestPath, JSON.stringify(targetManifest, null, 2), 'utf8');
-        recompileProject(targetProject);
-        const stillRelPath = renderRemotionCardStill(curPaths, s.scene_id, targetProject);
-        if (stillRelPath) {
-          s.preview_image_url = `/public/${targetProject}/${stillRelPath}?t=${Date.now()}`;
-        }
+        await withProjectCommitLock(targetProject, async () => {
+          const latest = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
+          const current = (latest.scenes || []).find((sc) => sc.scene_id === s.scene_id);
+          if (!current) throw new Error('生成卡片时镜头已不存在：' + s.scene_id);
+          if ((current.final_asset_id || null) === originalAssetId) {
+            Object.assign(current, { source_mode: s.source_mode, visual_type: s.visual_type, scene_type: s.scene_type, status: s.status, review_status: s.review_status, human_review_required: s.human_review_required, target_visual_mode: 'card', ppt_slide_spec: s.ppt_slide_spec });
+            syncTableToManifest(latest);
+            fs.writeFileSync(curPaths.manifestPath, JSON.stringify(latest, null, 2), 'utf8');
+            recompileProject(targetProject);
+          } else cardPreservedOtherAsset = true;
+          committedCardManifest = latest;
+        });
         continue;
       }
 
@@ -397,18 +405,7 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
         await downloadRemoteMedia(remoteImgUrl, localDiskPath, normalizedCfg.apiKey);
 
         const reqSec = Number(((s.duration_ms || 5000) / 1000).toFixed(1));
-        const assetId = registerGeneratedAsset(curPaths, targetProject, s.scene_id, relPath, 'image', reqSec);
-
-        s.source_mode = 'ai_generated_image';
-        s.final_asset_id = assetId;
-        s.visual_type = 'photo_motion';
-        s.scene_type = 'photo_motion';
-        s.status = 'READY_APPROVED';
-        s.review_status = 'APPROVED';
-        s.human_review_required = false;
-        s.preview_image_url = `/public/${targetProject}/${relPath}?t=${Date.now()}`;
-        s.target_visual_mode = 'card';
-        s.ppt_slide_spec = {
+        const cardSpec = {
           theme_title: themeTitle || s.ppt_slide_spec?.theme_title || kws[0] || '核心要点',
           subtitle: s.narration_text.slice(0, 24),
           custom_prompt: activePrompt,
@@ -416,6 +413,25 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
           generated_model: normalizedCfg.imageModel,
           generated_at: new Date().toISOString()
         };
+        await withProjectCommitLock(targetProject, async () => {
+          const latest = JSON.parse(fs.readFileSync(curPaths.manifestPath, 'utf8'));
+          const current = (latest.scenes || []).find((sc) => sc.scene_id === s.scene_id);
+          if (!current) throw new Error('生成卡片时镜头已不存在：' + s.scene_id);
+          const assetId = registerGeneratedAsset(curPaths, targetProject, s.scene_id, relPath, 'image', reqSec);
+          if ((current.final_asset_id || null) === originalAssetId) {
+            Object.assign(current, {
+              source_mode: 'ai_generated_image', final_asset_id: assetId,
+              visual_type: 'photo_motion', scene_type: 'photo_motion',
+              status: 'READY_APPROVED', review_status: 'APPROVED', human_review_required: false,
+              preview_image_url: `/public/${targetProject}/${relPath}?t=${Date.now()}`,
+              target_visual_mode: 'card', ppt_slide_spec: cardSpec,
+            });
+            syncTableToManifest(latest);
+            fs.writeFileSync(curPaths.manifestPath, JSON.stringify(latest, null, 2), 'utf8');
+            recompileProject(targetProject);
+          } else cardPreservedOtherAsset = true;
+          committedCardManifest = latest;
+        });
       } catch (err) {
         console.error(`AI 绘制卡片失败 (${s.scene_id}):`, err);
         if (sceneId) {
@@ -425,16 +441,14 @@ export async function handleMediaRoutes(req, res, { url, pathname, queryProject 
       }
     }
 
-    syncTableToManifest(targetManifest);
-    fs.writeFileSync(curPaths.manifestPath, JSON.stringify(targetManifest, null, 2), 'utf8');
-    recompileProject(targetProject);
-
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify({
       ok: true,
-      manifest: targetManifest,
-      previewUrl: targetScene ? targetScene.preview_image_url : null,
-      message: targetScene
+      manifest: committedCardManifest,
+      previewUrl: committedCardManifest.scenes?.find((sc) => sc.scene_id === sceneId)?.preview_image_url || null,
+      message: cardPreservedOtherAsset
+        ? '卡片已生成；镜头已绑定其他素材，保留当前绑定。'
+        : targetScene
         ? `✨ 镜头 ${targetScene.scene_id} 动态卡片已由 AI 生图大模型 (${normalizedCfg.imageModel}) 成功生成！`
         : '⚡ 已批量由 AI 生图大模型生成指定卡片！'
     }));
